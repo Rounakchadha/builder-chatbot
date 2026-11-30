@@ -104,6 +104,20 @@ const NEXT_STEP_LOADING_LABEL: Record<string, string> = {
   otpDedupe: 'Checking your details…',
   otpBureauFound: 'Fetching your credit report…',
   otpBureauNotFound: 'Fetching your credit report…',
+  // Bug fixed 2026-11-30 (reported: bot goes blank with no loading indicator) — the REAL
+  // interactive bureau steps (2026-11-06) were never added here, only their older mock-path
+  // namesakes above (no "Real" in the id). 'segment' covers the wait right after picking
+  // Salaried/Business owner/Self-employed, while preBureauCustomerSync + triggerBureauRealFound/
+  // NotFound run in the background before the real bureau OTP question appears. The otpBureauReal*
+  // entries cover the wait after entering that OTP, while validatebureau actually runs (seen live
+  // taking anywhere from ~1s to 8s+).
+  segment: 'Checking your details…',
+  otpBureauRealFound: 'Fetching your credit report…',
+  otpBureauRealNotFound: 'Fetching your credit report…',
+  // Same gap for the alternate-number sub-flow (2026-11-28) — triggering the alternate-number OTP
+  // and then validating the real code both hit the same real bureau APIs.
+  bureauAlternateNumberCorrection: 'One moment…',
+  otpBureauAlternateNumberVerify: 'Fetching your credit report…',
   panDuplicateChoice: 'One moment…',
   emailDuplicateChoice: 'One moment…',
   // PAN is never asked again in Business Loan (2026-10-21 instruction) — blLoanPurpose leads
