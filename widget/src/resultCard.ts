@@ -465,7 +465,14 @@ export function renderResultCard(result: EligibilityResultPayload, apiBase: stri
   // all; (2) property cap is the smaller/binding number -> headline is the cap, second stat shows
   // financial; (3) financial is itself the smaller number (property cap doesn't bind) -> headline
   // IS financial already, so the second stat would just repeat the same number and is hidden).
-  const headlineLakh = result.propertyCappedEligibilityLakh ?? best?.amountLakh;
+  // Bug fixed 2026-11-30 (direct instruction) — this used to fall back to best?.amountLakh when no
+  // property was selected, on the assumption that a lender's own amount equals the pure financial
+  // eligibility in that case. Not guaranteed: we always send property_type/occupancy_type on every
+  // getcustomeroffers call regardless of whether OUR flow ever asked for a property value, so
+  // Bitsflow can still apply its own internal cap to o.amountLakh even when propertyCappedEligibilityLakh
+  // is undefined. Falling back to financialEligibilityLakh explicitly is the only way to guarantee
+  // "no property selected -> headline IS the true financial figure", not an assumed proxy for it.
+  const headlineLakh = result.propertyCappedEligibilityLakh ?? result.financialEligibilityLakh ?? best?.amountLakh;
   // Bug fixed 2026-11-26 (real prod case): comparing the raw numbers directly missed that
   // propertyCappedEligibilityLakh is rounded server-side (Math.min(...).toFixed(1)) while
   // financialEligibilityLakh isn't — a genuine Case 3 (97.5288 capped-but-not-really-capped down to
@@ -528,7 +535,18 @@ export function renderResultCard(result: EligibilityResultPayload, apiBase: stri
             // property was ever identified, and capping against it then would be wrong (2026-11-26:
             // "if property not selected then show normal financial eli only").
             const propertySelected = result.propertyCappedEligibilityLakh !== undefined;
-            const headlineAmountLakh = propertySelected && o.propertyCappedAmountLakh !== undefined ? Math.min(o.amountLakh, o.propertyCappedAmountLakh) : o.amountLakh;
+            // Bug fixed 2026-11-30 (direct instruction, same root cause as the top card's own fix
+            // just above) — the no-property branch used to fall back to o.amountLakh, assuming it
+            // already equals the true financial eligibility. Not guaranteed: Bitsflow can still
+            // apply its own internal property cap to o.amountLakh even when no property was ever
+            // given in our own flow (we always send property_type/occupancy_type regardless).
+            // Falls back to financialEligibilityLakh explicitly so every lender row shows the same
+            // guaranteed-correct true figure when there's no property to cap against.
+            const headlineAmountLakh = propertySelected
+              ? o.propertyCappedAmountLakh !== undefined
+                ? Math.min(o.amountLakh, o.propertyCappedAmountLakh)
+                : o.amountLakh
+              : (result.financialEligibilityLakh ?? o.amountLakh);
             // Corrected 2026-11-26 — this used to compare against o.amountLakh (this lender's own
             // "amount"), but confirmed live that o.amountLakh is ALREADY property-capped by Bitsflow
             // itself (every lender in a real response shows the identical capped figure, matching

@@ -190,7 +190,7 @@
         <p class="la-small" id="lc-disclaimer">Eligibility, interest rate, processing fee, and other charges shown are tentative and based on the details provided. Final eligibility and terms are subject to each lender's verification and credit policy, and may differ from what is displayed here.</p>
         <button class="lc-ghost-btn" id="lc-btn-restart" type="button">Start a new check</button>
       </section>
-    `;const t=a.offers??[],r=t[0],n=a.propertyCappedEligibilityLakh??(r==null?void 0:r.amountLakh),i=a.propertyCappedEligibilityLakh!==void 0&&a.financialEligibilityLakh!==void 0&&V(a.propertyCappedEligibilityLakh)!==V(a.financialEligibilityLakh);return`
+    `;const t=a.offers??[],r=t[0],n=a.propertyCappedEligibilityLakh??a.financialEligibilityLakh??(r==null?void 0:r.amountLakh),i=a.propertyCappedEligibilityLakh!==void 0&&a.financialEligibilityLakh!==void 0&&V(a.propertyCappedEligibilityLakh)!==V(a.financialEligibilityLakh);return`
     <section id="lc-result-expanded" class="la-results">
       <div class="la-tag">Eligibility check complete</div>
       <h2>Your loan eligibility</h2>
@@ -219,7 +219,7 @@
 
       <p class="la-small" id="lc-eligibility-by-lender-label">Eligibility by lender</p>
       <div id="lc-lender-list">
-        ${t.map(s=>{const l=a.propertyCappedEligibilityLakh!==void 0,d=l&&s.propertyCappedAmountLakh!==void 0?Math.min(s.amountLakh,s.propertyCappedAmountLakh):s.amountLakh,p=l&&a.financialEligibilityLakh!==void 0&&V(d)!==V(a.financialEligibilityLakh),m=s.emi*s.tenureYears*12,g=Math.max(0,m-d*1e5);return`
+        ${t.map(s=>{const l=a.propertyCappedEligibilityLakh!==void 0,d=l?s.propertyCappedAmountLakh!==void 0?Math.min(s.amountLakh,s.propertyCappedAmountLakh):s.amountLakh:a.financialEligibilityLakh??s.amountLakh,p=l&&a.financialEligibilityLakh!==void 0&&V(d)!==V(a.financialEligibilityLakh),m=s.emi*s.tenureYears*12,g=Math.max(0,m-d*1e5);return`
           <details class="la-lender">
             <summary>
               <span class="la-bank-icon" aria-hidden="true">${he(s.name,e)}</span>
