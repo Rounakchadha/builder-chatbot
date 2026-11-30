@@ -75,6 +75,30 @@ export const LOAN_TYPES: Record<string, string[]> = {
   'Loan Against Property': ['Property purchase', 'Loan Against Property (LAP)', 'Balance transfer (BT)'],
 };
 
+// Bug fixed 2026-11-30 (real CIS case) — a launch token's loanType is matched against LOAN_TYPES
+// with a strict exact-string check, and CIS sent "Balance transfer" (no " (BT)" suffix) against our
+// "Balance transfer (BT)" — a silent mismatch that dropped the prefill and asked the customer the
+// loanType question again, inconsistently (it worked fine for "Fresh purchase", which happens to
+// match exactly). Normalizes case/whitespace and ignores any parenthetical suffix (the "(BT)"/"(LAP)"
+// abbreviation) on both sides before comparing, so close-but-not-exact values from any partner still
+// match the real option instead of failing silently.
+function normalizeLoanTypeForMatch(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/\s*\([^)]*\)\s*$/, '') // strip a trailing "(...)" abbreviation, if present
+    .trim();
+}
+
+/** Finds the canonical LOAN_TYPES[product] entry a partner's (possibly loosely-formatted) loanType
+ * string refers to, or undefined if it doesn't match any real option for that product. */
+export function matchLoanType(product: string, rawLoanType: string): string | undefined {
+  const options = LOAN_TYPES[product];
+  if (!options) return undefined;
+  const normalized = normalizeLoanTypeForMatch(rawLoanType);
+  return options.find((option) => normalizeLoanTypeForMatch(option) === normalized);
+}
+
 export const PROPERTY_TYPES: Record<string, string[]> = {
   // 'Plot purchase' moved to the end (2026-10-31 direct instruction) — it's the least common choice
   // here, listing the more common ones first.

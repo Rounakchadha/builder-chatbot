@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { ChatMessageRequest, CHECK_ELIGIBILITY, CHECK_EXISTING_APPLICATION, LOAN_TYPES, type ChatTurnResponse, type EligibilityResultPayload } from '@builder-chatbot/shared';
+import { ChatMessageRequest, CHECK_ELIGIBILITY, CHECK_EXISTING_APPLICATION, matchLoanType, type ChatTurnResponse, type EligibilityResultPayload } from '@builder-chatbot/shared';
 import { applicablePath, getStep, nextStepId, renderStep } from '../flow-engine/engine';
 import type { StepContext } from '../flow-engine/types';
 import { mainFlow } from '../flows';
@@ -87,8 +87,12 @@ async function beginNewSession(ip: string, userAgent: string | undefined, identi
       // that step is SKIPPED entirely once ctx.answers.loanType is already set — an invalid value
       // would otherwise silently lock in a loan type that was never a real option, with no chance
       // left to ask properly. An unmatched value here just means the question gets asked normally.
-      if (prefill.product && prefill.loanType && LOAN_TYPES[prefill.product]?.includes(prefill.loanType)) {
-        ctxAnswers.loanType = prefill.loanType;
+      // matchLoanType (not a strict LOAN_TYPES[...].includes check — see its own 2026-11-30 comment)
+      // tolerates case/whitespace differences and a missing "(BT)"/"(LAP)" abbreviation, so a close
+      // partner-sent value still resolves to the real canonical option instead of silently failing.
+      const matchedLoanType = prefill.product && prefill.loanType ? matchLoanType(prefill.product, prefill.loanType) : undefined;
+      if (matchedLoanType) {
+        ctxAnswers.loanType = matchedLoanType;
       }
       if (prefill.mobile) ctxAnswers.mobile = prefill.mobile;
       if (prefill.email) ctxAnswers.email = prefill.email;
