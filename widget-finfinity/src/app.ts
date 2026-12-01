@@ -215,14 +215,14 @@ export class ChatWidget {
               <span class="lc-progress-step">Getting started</span>
               <span class="lc-progress-pct"></span>
             </div>
-            <div class="lc-progress-track"><div class="lc-progress-fill"></div></div>
+            <div class="lc-progress-track"><div class="lc-progress-fill"></div><div class="lc-progress-rest"></div></div>
           </div>
           <div class="lc-masthead-right">
-            <button class="lc-start-over" type="button">${ICON.restart} <span>Start over</span></button>
+            <button class="lc-start-over" type="button" aria-label="Start over" title="Start over">${ICON.restart} <span>Start over</span></button>
             <!-- Mobile-only — see .lc-sidebar-toggle's media query. Desktop keeps the sidebar
                  permanently docked (no toggle needed there at all). -->
-            <button class="lc-sidebar-toggle" type="button" aria-label="View your details">${ICON.user}</button>
-            <button class="lc-close" aria-label="Close chat">${ICON.close}</button>
+            <button class="lc-sidebar-toggle" type="button" aria-label="View your details" title="Your details">${ICON.user}</button>
+            <button class="lc-close" type="button" aria-label="Close chat" title="Close">${ICON.close}</button>
           </div>
         </div>
       </div>
@@ -503,10 +503,13 @@ export class ChatWidget {
   }
 
   private updateProgress(resp: ChatTurnResponse) {
-    const pct = Math.round((resp.progress.stepNumber / Math.max(resp.progress.totalSteps, 1)) * 100);
+    const pct = Math.min(100, Math.max(0, Math.round((resp.progress.stepNumber / Math.max(resp.progress.totalSteps, 1)) * 100)));
     this.progressFillEl.style.width = `${pct}%`;
-    this.progressStepEl.textContent = `Step ${resp.progress.stepNumber} of ${resp.progress.totalSteps}`;
-    this.progressPctEl.textContent = resp.progress.label;
+    this.progressFillEl.parentElement?.classList.toggle('lc-progress-partial', pct > 0 && pct < 100);
+    // Matches Figma header layout: section label ("Getting started") on the left in mint,
+    // step counter ("Step 1 of 2") on the right in soft gray.
+    this.progressStepEl.textContent = resp.progress.label;
+    this.progressPctEl.textContent = `Step ${resp.progress.stepNumber} of ${resp.progress.totalSteps}`;
   }
 
   private clearComposer() {
@@ -670,18 +673,20 @@ export class ChatWidget {
           // refresh it now so they visibly disable too, not just reject the save server-side.
           void this.profilePanel.refresh();
           if (plCard) {
-            // Personal Loan: once one offer is picked, the others no longer matter — hide every
-            // other lender card, the "highest eligibility" summary above them (it compared offers
-            // that are no longer relevant now that one's chosen), and replace just this card with a
-            // plain thank-you message, naming the RM already shown in the RM card above (real since
-            // plCreateLead ran).
+            // Once one offer is picked (Personal Loan, Home Loan, or LAP), the others no longer
+            // matter — hide every other lender card, the summary header & label above them, and
+            // replace this card cleanly with the thank-you card.
             const rmName = this.resultContainerEl.querySelector('#lc-rm-card .lc-rm-name')?.textContent?.split('·')[0]?.trim();
-            const highestEligibility = this.resultContainerEl.querySelector<HTMLElement>('#lc-pl-highest-eligibility');
-            if (highestEligibility) highestEligibility.style.display = 'none';
+            const highestEl =
+              this.resultContainerEl.querySelector<HTMLElement>('#lc-pl-highest-eligibility') ??
+              this.resultContainerEl.querySelector<HTMLElement>('#lc-highest-eligibility');
+            const lenderListLabel = this.resultContainerEl.querySelector<HTMLElement>('#lc-eligibility-by-lender-label');
+            if (highestEl) highestEl.style.display = 'none';
+            if (lenderListLabel) lenderListLabel.style.display = 'none';
             plCard.parentElement?.querySelectorAll<HTMLElement>('[data-pl-lender-card]').forEach((card) => {
               if (card !== plCard) card.style.display = 'none';
             });
-            plCard.innerHTML = lenderThankYouHtml(lenderName, this.opts.apiBaseUrl, rmName);
+            plCard.outerHTML = lenderThankYouHtml(lenderName, this.opts.apiBaseUrl, rmName);
           } else {
             // Home Loan/LAP: same "nothing else matters once one's picked" treatment as Personal
             // Loan — hide the "highest eligibility" summary and its label, and collapse the whole
@@ -787,15 +792,16 @@ export class ChatWidget {
       return;
     }
 
-    container.innerHTML = `
-      <div class="lc-field-label" style="margin-top:14px">Want an RM to follow up directly?</div>
-      <div class="lc-choice-row">
-        <button class="lc-choice-btn" id="lc-pan-offer-yes">${this.panOfferNeedsMobile ? 'Yes, share details' : 'Yes, share PAN'}</button>
-        <button class="lc-choice-btn" id="lc-pan-offer-no">No thanks</button>
-      </div>
-    `;
-    container.querySelector<HTMLButtonElement>('#lc-pan-offer-yes')!.onclick = () => this.showPanOfferInput();
-    container.querySelector<HTMLButtonElement>('#lc-pan-offer-no')!.onclick = () => void this.resolvePanOffer({ decision: 'decline' });
+    container.innerHTML = `<div class="lc-field-label" style="margin-top:12px">Want an RM to follow up directly?</div><div class="lc-choice-row lc-choice-column"></div>`;
+    const row = container.querySelector<HTMLElement>('.lc-choice-row')!;
+    const yesBtn = this.createChoiceButton(this.panOfferNeedsMobile ? 'Yes, share details' : 'Yes, share PAN');
+    yesBtn.id = 'lc-pan-offer-yes';
+    yesBtn.onclick = () => this.showPanOfferInput();
+    const noBtn = this.createChoiceButton('No thanks');
+    noBtn.id = 'lc-pan-offer-no';
+    noBtn.onclick = () => void this.resolvePanOffer({ decision: 'decline' });
+    row.appendChild(yesBtn);
+    row.appendChild(noBtn);
   }
 
   private showPanOfferInput() {
@@ -946,15 +952,23 @@ export class ChatWidget {
     input.focus();
   }
 
+  /** Builds a Figma-styled frosted pill choice button (mint shield-check left, label, right caret). */
+  private createChoiceButton(label: string): HTMLButtonElement {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'lc-choice-btn';
+    btn.innerHTML = `<span class="lc-choice-btn-left"><span class="lc-choice-btn-icon">${ICON.shieldCheck}</span><span class="lc-choice-btn-label"></span></span><span class="lc-choice-btn-chevron">${ICON.chevronRight}</span>`;
+    btn.querySelector<HTMLElement>('.lc-choice-btn-label')!.textContent = label;
+    return btn;
+  }
+
   /** Basic flow: every choice question is a fixed set of buttons, no typing or fuzzy matching —
    * clicking sends the option's exact text straight through. */
   private renderChoiceComposer(stepId: string, options: string[], layout: 'row' | 'column') {
     const wrap = document.createElement('div');
     wrap.className = `lc-choice-row lc-choice-${layout}`;
     for (const option of options) {
-      const btn = document.createElement('button');
-      btn.className = 'lc-choice-btn';
-      btn.textContent = option;
+      const btn = this.createChoiceButton(option);
       btn.onclick = () => this.submitUserValue(stepId, option, option);
       wrap.appendChild(btn);
     }
@@ -1029,14 +1043,10 @@ export class ChatWidget {
     const wrap = document.createElement('div');
     wrap.className = 'lc-choice-row lc-choice-column';
 
-    const eligibilityBtn = document.createElement('button');
-    eligibilityBtn.className = 'lc-choice-btn';
-    eligibilityBtn.textContent = 'Check my eligibility';
+    const eligibilityBtn = this.createChoiceButton('Check my eligibility');
     eligibilityBtn.onclick = () => void this.restartWithIntent(CHECK_ELIGIBILITY);
 
-    const statusBtn = document.createElement('button');
-    statusBtn.className = 'lc-choice-btn';
-    statusBtn.textContent = 'Check status again';
+    const statusBtn = this.createChoiceButton('Check status again');
     statusBtn.onclick = () => void this.restartWithIntent(CHECK_EXISTING_APPLICATION);
 
     wrap.appendChild(eligibilityBtn);

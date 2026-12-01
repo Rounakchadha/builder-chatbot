@@ -147,6 +147,17 @@ function minimizeBarHtml(): string {
   return `<button class="lc-min-bar" id="lc-btn-minimize" type="button">${ICON.minimize} Minimize</button>`;
 }
 
+/** Unified compact header row shared by every eligibility result (Personal Loan, Home Loan, LAP,
+ * Gold Loan) — status pill on the left, optional Minimize button on the right on a single line. */
+function resultTopbarHtml(badgeText: string, muted = false, withMinimize = false): string {
+  const icon = muted ? ICON.info : ICON.check;
+  return `
+    <div class="lc-result-topbar">
+      <div class="lc-badge${muted ? ' lc-badge-muted' : ''}">${icon} ${badgeText}</div>
+      ${withMinimize ? minimizeBarHtml() : ''}
+    </div>`;
+}
+
 /** The compact pill shown after minimizing — tapping it re-expands the full card. Kept in the DOM
  * (just hidden) rather than rebuilt, so re-expanding doesn't need another server round-trip. */
 function collapsedPillHtml(result: EligibilityResultPayload): string {
@@ -155,44 +166,39 @@ function collapsedPillHtml(result: EligibilityResultPayload): string {
   return `<button class="lc-result-pill" id="lc-result-pill" type="button" style="display:none">${ICON.check}<span>${label}</span></button>`;
 }
 
-/** Gold loan only — a clickable "submit this application to the top lender" card, shown right
- * after the lead-created message. Deliberately leaves out EMI (per spec) and has no real backend
- * behind "submit" yet — clicking it just swaps it for a confirmation message (see
- * wireGoldSubmitCard in app.ts). Fees has no real data source yet either; shown as a placeholder
- * range for visual completeness, same "dummy for now" spirit as the rest of Gold loan's eligibility. */
+/** Gold loan submit card — uses the exact same compact `.lc-offer-card` design as Personal Loan
+ * and Home Loan/LAP lender cards so every product shares one unified visual system. */
 function goldSubmitCardHtml(best: LenderOffer, apiBase: string, isEstimate?: boolean): string {
   return `
-    <button class="lc-gold-submit-card" id="lc-gold-submit-card" type="button" data-lender="${best.name}" data-amount-lakh="${best.amountLakh}">
-      <div class="lc-gold-submit-top">
-        <div class="lc-gold-submit-logo">${logoHtml(best.name, apiBase)}</div>
-        <div class="lc-gold-submit-lender">${best.name}</div>
-        ${isEstimate ? '<span class="lc-best-tag">Estimate</span>' : ''}
+    <button class="lc-offer-card lc-offer-card-best lc-gold-submit-card" id="lc-gold-submit-card" type="button" data-lender="${best.name}" data-amount-lakh="${best.amountLakh}">
+      <div class="lc-offer-top">
+        <div class="lc-offer-brand">
+          <div class="lc-offer-logo">${logoHtml(best.name, apiBase)}</div>
+          <div class="lc-offer-name-wrap">
+            <div class="lc-offer-name">${best.name}</div>
+            ${isEstimate ? '<span class="lc-best-tag">Estimate</span>' : ''}
+          </div>
+        </div>
+        <div class="lc-offer-figure">
+          <div class="lc-offer-amount">Upto ${formatAmount(best.amountLakh, 'full')}</div>
+          <div class="lc-offer-rate">from ${best.rate}% p.a.</div>
+        </div>
       </div>
-      <div class="lc-gold-submit-main">
-        <div class="lc-gold-submit-amount">Upto ${formatAmount(best.amountLakh, 'full')}</div>
-        <div class="lc-gold-submit-rate">Starting ${best.rate}%</div>
+      <div class="lc-offer-stats">
+        <div class="lc-offer-stat"><span class="lc-offer-stat-k">Tenure</span><span class="lc-offer-stat-v">${best.tenureYears * 12} months</span></div>
+        <div class="lc-offer-stat"><span class="lc-offer-stat-k">Fees</span><span class="lc-offer-stat-v">0.25% to 2%</span></div>
       </div>
-      <div class="lc-gold-submit-grid">
-        <div class="lc-gold-stat"><span class="lc-gold-stat-k">Tenure:</span><span class="lc-gold-stat-v">${best.tenureYears * 12} months</span></div>
-        <div class="lc-gold-stat"><span class="lc-gold-stat-k">Fees:</span><span class="lc-gold-stat-v">0.25% to 2%</span></div>
-      </div>
-      <div class="lc-gold-submit-cta">Submit to ${best.name}</div>
-      ${isEstimate ? '<div class="lc-gold-submit-estimate-note">Based on the gold details you provided — your final amount and rate are confirmed after physical verification.</div>' : ''}
+      <div class="lc-offer-cta">Submit to ${best.name}</div>
+      ${isEstimate ? '<div class="lc-offer-note">Based on your gold details — final amount &amp; rate confirmed after physical verification.</div>' : ''}
     </button>`;
 }
 
-/** Loan Against Securities and Business Loan both have no eligibility/offers at all (direct
- * instruction, 2026-10-16 for Business Loan) — just a lead confirmation and the RM card, same
- * minimal spirit as Gold Loan's card but without even a submit-to-lender step. */
-// Shared by Business Loan and LAS (renderResultCard below) — neither ever computes eligibility,
-// an interest rate, or a processing fee at all (both lead-only, no real BRE exists yet for either
-// — see businessLoan.ts/loanAgainstShares.ts's own doc comments), so the generic disclaimer about
-// those exact things being "tentative" was just misleading here, not cautious (2026-10-21 — removed
-// for both; first removed for Business Loan alone, then LAS on the same reasoning).
+/** Loan Against Securities and Business Loan (lead-only, no BRE offers) — same unified compact
+ * card language as every other product. */
 function renderLasResultCard(result: EligibilityResultPayload): string {
   return `
     <div id="lc-result-expanded">
-      <div class="lc-badge">${ICON.check} Application received</div>
+      ${resultTopbarHtml('Application received')}
       ${rmCardHtml(result.rm, result.leadId)}
       <div id="lc-pan-offer"></div>
       <button class="lc-ghost-btn" id="lc-btn-restart">Start a new check</button>
@@ -200,17 +206,15 @@ function renderLasResultCard(result: EligibilityResultPayload): string {
   `;
 }
 
-/** Gold loan's result is deliberately NOT the generic eligibility-card layout (no "eligibility
- * check complete" badge, no sanction block, no per-lender list, no collapse/minimize) — just the
- * one lender's submit card, and the RM card below it. There's only ever one lender (Muthoot) for
- * gold loan, so the usual "compare across lenders" framing doesn't apply here at all. */
+/** Gold loan result — same unified compact topbar + offer card + RM card as all other products. */
 function renderGoldResultCard(result: EligibilityResultPayload, apiBase: string): string {
   const best = result.offers?.[0];
 
   if (!result.eligible || !best) {
     return `
+      ${collapsedPillHtml(result)}
       <div id="lc-result-expanded">
-        <div class="lc-badge lc-badge-muted">${ICON.info} Eligibility check complete</div>
+        ${resultTopbarHtml('Eligibility check complete', true, true)}
         <div class="lc-not-eligible">
           <div class="lc-not-eligible-title">No eligibility for this profile right now</div>
           <div class="lc-not-eligible-text">Based on the details provided, we couldn't find a lender offer for you at this time. Updating your details, or checking again later, may change this.</div>
@@ -224,7 +228,9 @@ function renderGoldResultCard(result: EligibilityResultPayload, apiBase: string)
   }
 
   return `
+    ${collapsedPillHtml(result)}
     <div id="lc-result-expanded">
+      ${resultTopbarHtml('Eligibility check complete', false, true)}
       <div id="lc-gold-submit-slot">${goldSubmitCardHtml(best, apiBase, result.isEstimate)}</div>
       ${rmCardHtml(result.rm, result.leadId)}
       <div id="lc-pan-offer"></div>
@@ -234,45 +240,63 @@ function renderGoldResultCard(result: EligibilityResultPayload, apiBase: string)
   `;
 }
 
-/** One lender's offer, styled as a big light card (same visual language as Gold loan's submit
- * card — see goldSubmitCardHtml) instead of the compact click-to-expand row the other products
- * use. Purely informational here (no "tap to submit" — Personal Loan and Home Loan/LAP show
- * several lenders to compare, not one to act on), so EMI/tenure are shown directly rather than
- * behind an accordion. Used by both renderPersonalLoanResultCard and the Home Loan/LAP branch of
- * renderResultCard. */
+/** Unified compact lender offer card shared across Personal Loan, Home Loan, LAP, and any other
+ * multi-lender product — clean horizontal top row (logo + name + amount/rate), compact 2-stat bar,
+ * and pill action button. */
 function lenderCardHtml(o: LenderOffer, isBest: boolean, apiBase: string): string {
   return `
-    <div class="lc-gold-submit-card lc-pl-lender-card" data-pl-lender-card="${o.name}">
-      <div class="lc-gold-submit-top">
-        <div class="lc-gold-submit-logo">${logoHtml(o.name, apiBase)}</div>
-        <div class="lc-gold-submit-lender">${o.name}</div>
-        ${isBest ? '<span class="lc-best-tag lc-pl-best-tag">Best offer</span>' : ''}
+    <div class="lc-offer-card${isBest ? ' lc-offer-card-best' : ''}" data-pl-lender-card="${o.name}">
+      <div class="lc-offer-top">
+        <div class="lc-offer-brand">
+          <div class="lc-offer-logo">${logoHtml(o.name, apiBase)}</div>
+          <div class="lc-offer-name-wrap">
+            <div class="lc-offer-name">${o.name}</div>
+            ${isBest ? '<span class="lc-best-tag">Best offer</span>' : ''}
+          </div>
+        </div>
+        <div class="lc-offer-figure">
+          <div class="lc-offer-amount">Upto ${formatAmount(o.amountLakh, 'full')}</div>
+          <div class="lc-offer-rate">from ${o.rate}% p.a.</div>
+        </div>
       </div>
-      <div class="lc-gold-submit-main">
-        <div class="lc-gold-submit-amount">Upto ${formatAmount(o.amountLakh, 'full')}</div>
-        <div class="lc-gold-submit-rate">Interest starting from ${o.rate}% p.a.</div>
-      </div>
-      <div class="lc-gold-submit-grid">
-        <div class="lc-gold-stat"><span class="lc-gold-stat-k">EMI:</span><span class="lc-gold-stat-v">₹${o.emi.toLocaleString('en-IN')}/mo</span></div>
-        <div class="lc-gold-stat"><span class="lc-gold-stat-k">Tenure:</span><span class="lc-gold-stat-v">${o.tenureYears} years</span></div>
+      <div class="lc-offer-stats">
+        <div class="lc-offer-stat"><span class="lc-offer-stat-k">EMI</span><span class="lc-offer-stat-v">₹${o.emi.toLocaleString('en-IN')}/mo</span></div>
+        <div class="lc-offer-stat"><span class="lc-offer-stat-k">Tenure</span><span class="lc-offer-stat-v">${o.tenureYears} yrs</span></div>
       </div>
       <div class="lc-select-offer-slot" data-select-offer-slot="${o.name}">
-        <button class="lc-ghost-btn lc-select-offer-btn" type="button" data-select-offer="${o.name}">Select this offer</button>
+        <button class="lc-offer-cta lc-select-offer-btn" type="button" data-select-offer="${o.name}">Select this offer</button>
       </div>
     </div>`;
 }
 
-/** Personal loan: a compact headline (no Product/Loan type/CIBIL/Segment grid — those are the
- * same for every lender here, so listing them per-check added nothing) followed by the three
- * lenders as big cards, not the generic accordion-row list. */
-function renderPersonalLoanResultCard(result: EligibilityResultPayload, apiBase: string): string {
+/** Compact inline summary chips for Home Loan / LAP metadata so details stay scannable without
+ * bloating card height. */
+function summaryChipsHtml(result: EligibilityResultPayload, showFinancialStat: boolean): string {
+  const chips: string[] = [];
+  if (result.product) chips.push(result.product);
+  if (result.loanType && result.loanType !== result.product) chips.push(result.loanType);
+  if (result.creditScore) chips.push(`CIBIL ${result.creditScore}`);
+  if (result.segment) chips.push(result.segment);
+  if (result.propertyType) chips.push(result.propertyType);
+  if (result.collateralType) chips.push(result.collateralType);
+  if (result.occupancy) chips.push(result.occupancy);
+  if (result.propertyValueLakh) chips.push(`Property ${formatAmount(result.propertyValueLakh)}`);
+  if (showFinancialStat) chips.push(`Financial ${formatAmount(result.financialEligibilityLakh!)}`);
+  if (chips.length === 0) return '';
+  return `<div class="lc-meta-chips">${chips.map((c) => `<span class="lc-meta-chip">${c}</span>`).join('')}</div>`;
+}
+
+/** Unified eligibility result renderer used by Personal Loan, Home Loan, LAP, and any other
+ * multi-lender product — guarantees ONE consistent compact design across the whole widget. */
+function renderMultiLenderResultCard(result: EligibilityResultPayload, apiBase: string): string {
   const offers = result.offers ?? [];
   const best = offers[0];
 
   if (!result.eligible || !best) {
     return `
+      ${collapsedPillHtml(result)}
       <div id="lc-result-expanded">
-        <div class="lc-badge lc-badge-muted">${ICON.info} Eligibility check complete</div>
+        ${resultTopbarHtml('Eligibility check complete', true, true)}
         <div class="lc-not-eligible">
           <div class="lc-not-eligible-title">No eligibility for this profile right now</div>
           <div class="lc-not-eligible-text">Based on the income, EMI, and other details provided, we couldn't find a lender offer for you at this time. Updating your income or EMI details, or checking again later, may change this.</div>
@@ -285,14 +309,11 @@ function renderPersonalLoanResultCard(result: EligibilityResultPayload, apiBase:
     `;
   }
 
-  // Bug fixed 2026-11-02 ("selected offer vanishes on reload"): once an offer's actually been
-  // picked (persisted server-side, see select-offer's payload.selectedLenderName), jump straight to
-  // the thank-you state instead of the full compare-lenders view — otherwise a page reload looked
-  // like nothing had been selected and asked the customer to pick again.
   if (result.selectedLenderName) {
     return `
+      ${collapsedPillHtml(result)}
       <div id="lc-result-expanded">
-        <div class="lc-badge">${ICON.check} Eligibility check complete</div>
+        ${resultTopbarHtml('Eligibility check complete', false, true)}
         ${lenderThankYouHtml(result.selectedLenderName, apiBase, result.rm?.name)}
         ${rmCardHtml(result.rm, result.leadId)}
         <div id="lc-pan-offer"></div>
@@ -302,20 +323,28 @@ function renderPersonalLoanResultCard(result: EligibilityResultPayload, apiBase:
     `;
   }
 
+  const headlineLakh = result.propertyCappedEligibilityLakh ?? best.amountLakh;
+  const showFinancialStat = result.propertyCappedEligibilityLakh !== undefined && result.financialEligibilityLakh !== undefined;
+  const isPersonalLoan = result.product === 'Personal Loan';
+
   return `
+    ${collapsedPillHtml(result)}
     <div id="lc-result-expanded">
-      <div class="lc-badge">${ICON.check} Eligibility check complete</div>
-      <div class="lc-sanction" id="lc-pl-highest-eligibility">
+      ${resultTopbarHtml('Eligibility check complete', false, true)}
+      <div class="lc-sanction" id="lc-highest-eligibility">
         <div class="lc-sanction-header">
-          <div class="lc-eyebrow">Highest eligibility</div>
+          <div class="lc-sanction-copy">
+            <div class="lc-eyebrow">${result.propertyCappedEligibilityLakh !== undefined ? 'Highest eligibility (property-capped)' : 'Highest eligibility'}</div>
+            <div class="lc-amount">Upto ${formatAmount(headlineLakh, 'full')}</div>
+            <div class="lc-amount-note">with ${best.name} · ${best.rate}% p.a. · ${best.tenureYears} yrs</div>
+          </div>
           <div class="lc-sanction-logo">${logoHtml(best.name, apiBase)}</div>
         </div>
-        <div class="lc-amount">Upto ${formatAmount(best.amountLakh, 'full')}</div>
-        <div class="lc-amount-note">with ${best.name}, interest starting from ${best.rate}% p.a. over ${best.tenureYears} years</div>
+        ${isPersonalLoan ? '' : summaryChipsHtml(result, showFinancialStat)}
       </div>
 
-      <div class="lc-field-label" style="margin-top:14px">Eligibility by lender</div>
-      <div class="lc-lender-list">
+      <div class="lc-field-label" id="lc-eligibility-by-lender-label" style="margin-top:10px">Eligibility by lender</div>
+      <div class="lc-lender-list" id="lc-lender-list">
         ${offers.map((o, i) => lenderCardHtml(o, i === 0, apiBase)).join('')}
       </div>
 
@@ -328,11 +357,6 @@ function renderPersonalLoanResultCard(result: EligibilityResultPayload, apiBase:
 }
 
 export function renderResultCard(result: EligibilityResultPayload, apiBase: string): string {
-  // Segment-gated products stop before any product questions were ever asked — Business Loan
-  // excludes salaried applicants (2026-10-17), Personal Loan excludes non-salaried ones
-  // (2026-10-21, its real lender eligibility rules only apply to salaried applicants) — so there's
-  // no real lead/RM/offers behind this either way. Checked before the per-product branches below,
-  // since those assume there IS eligibility data to show.
   if (result.segmentNotSupported) {
     const reason =
       result.product === 'Personal Loan'
@@ -340,7 +364,7 @@ export function renderResultCard(result: EligibilityResultPayload, apiBase: stri
         : 'This product is only available for business owners and self-employed professionals.';
     return `
       <div id="lc-result-expanded">
-        <div class="lc-badge lc-badge-muted">${ICON.info} Not available for this profile</div>
+        ${resultTopbarHtml('Not available for this profile', true)}
         <div class="lc-not-eligible">
           <div class="lc-not-eligible-title">${result.product} isn't available for this profile</div>
           <div class="lc-not-eligible-text">${reason}</div>
@@ -352,21 +376,13 @@ export function renderResultCard(result: EligibilityResultPayload, apiBase: stri
   }
 
   if (result.product === 'Gold Loan') return renderGoldResultCard(result, apiBase);
-  if (result.product === 'Personal Loan') return renderPersonalLoanResultCard(result, apiBase);
   if (result.product === 'Loan Against Securities') return renderLasResultCard(result);
-  // Business Loan never computes eligibility/offers (2026-10-16 direct instruction: "we never
-  // calculate eligibility, just capture lead") — same lead-only card as LAS, except when the entity
-  // gate below stopped the flow before a lead ever existed.
   if (result.product === 'Business Loan' && !result.entityNotSupported) return renderLasResultCard(result);
 
-  // Home Loan/LAP only, non-individual PAN — no income/property questions were even asked (see
-  // flows/homeLoan.ts's isIndividualPan), so there's no real lead/RM behind this either; a plain
-  // explanatory message, not the generic "no eligibility" copy which would wrongly suggest trying
-  // again with different numbers could help.
   if (result.entityNotSupported) {
     return `
       <div id="lc-result-expanded">
-        <div class="lc-badge lc-badge-muted">${ICON.info} Entities not supported yet</div>
+        ${resultTopbarHtml('Entities not supported yet', true)}
         <div class="lc-not-eligible">
           <div class="lc-not-eligible-title">We don't have a journey for entities yet</div>
           <div class="lc-not-eligible-text">This product is currently only available for individual applicants. Support for companies, firms/LLPs, and other entity types is coming soon.</div>
@@ -377,134 +393,5 @@ export function renderResultCard(result: EligibilityResultPayload, apiBase: stri
     `;
   }
 
-  if (!result.eligible) {
-    return `
-      ${collapsedPillHtml(result)}
-      <div id="lc-result-expanded">
-        ${minimizeBarHtml()}
-        <div class="lc-badge lc-badge-muted">${ICON.info} Eligibility check complete</div>
-        <div class="lc-not-eligible">
-          <div class="lc-not-eligible-title">No eligibility for this profile right now</div>
-          <div class="lc-not-eligible-text">Based on the income, EMI, and other details provided, we couldn't find a lender offer for you at this time. Updating your income or EMI details, or checking again later, may change this.</div>
-        </div>
-        ${rmCardHtml(result.rm, result.leadId)}
-        <div id="lc-pan-offer"></div>
-        ${DISCLAIMER}
-        <button class="lc-ghost-btn" id="lc-btn-restart">Start a new check</button>
-      </div>
-    `;
-  }
-
-  // Bug fixed 2026-11-02 ("selected offer vanishes on reload"): same fix as Personal Loan above —
-  // once an offer's actually been picked (persisted server-side), jump straight to the thank-you
-  // state instead of the full compare-lenders view on every later render/reload.
-  if (result.selectedLenderName) {
-    return `
-      ${collapsedPillHtml(result)}
-      <div id="lc-result-expanded">
-        ${minimizeBarHtml()}
-        <div class="lc-badge">${ICON.check} Eligibility check complete</div>
-        ${lenderThankYouHtml(result.selectedLenderName, apiBase, result.rm?.name)}
-        ${rmCardHtml(result.rm, result.leadId)}
-        <div id="lc-pan-offer"></div>
-        ${DISCLAIMER}
-        <button class="lc-ghost-btn" id="lc-btn-restart">Start a new check</button>
-      </div>
-    `;
-  }
-
-  const offers = result.offers ?? [];
-  const best = offers[0];
-  // The property cap (when a property value is known) becomes the headline; the pure
-  // income-based figure is always shown too, but only needs a distinct stat when it differs from
-  // the headline (i.e. once a property is in the picture) — see the user-facing spec: "if the
-  // property is not selected then we will only show financial eligibility."
-  const headlineLakh = result.propertyCappedEligibilityLakh ?? best?.amountLakh;
-  const showFinancialStat = result.propertyCappedEligibilityLakh !== undefined && result.financialEligibilityLakh !== undefined;
-
-  return `
-    ${collapsedPillHtml(result)}
-    <div id="lc-result-expanded">
-      ${minimizeBarHtml()}
-      <div class="lc-badge">${ICON.check} Eligibility check complete</div>
-      ${
-        best && headlineLakh !== undefined
-          ? `<div class="lc-sanction" id="lc-highest-eligibility">
-        <div class="lc-sanction-header">
-          <div class="lc-eyebrow">${result.propertyCappedEligibilityLakh !== undefined ? 'Highest eligibility (property-capped)' : 'Highest eligibility'}</div>
-          <div class="lc-sanction-logo">${logoHtml(best.name, apiBase)}</div>
-        </div>
-        <div class="lc-amount">${formatAmount(headlineLakh, 'full')}</div>
-        <div class="lc-amount-note">with ${best.name}, at ${best.rate}% p.a. over ${best.tenureYears} years</div>
-        <div class="lc-grid">
-          <div><span class="lc-k">Product</span><span class="lc-v">${result.product}</span></div>
-          <div><span class="lc-k">Loan type</span><span class="lc-v">${result.loanType}</span></div>
-          ${result.creditScore ? `<div><span class="lc-k">CIBIL score</span><span class="lc-v">${result.creditScore}</span></div>` : ''}
-          ${result.segment ? `<div><span class="lc-k">Segment</span><span class="lc-v">${result.segment}</span></div>` : ''}
-          ${result.propertyType ? `<div><span class="lc-k">Property type</span><span class="lc-v">${result.propertyType}</span></div>` : ''}
-          ${result.collateralType ? `<div><span class="lc-k">Collateral type</span><span class="lc-v">${result.collateralType}</span></div>` : ''}
-          ${result.occupancy ? `<div><span class="lc-k">Occupancy</span><span class="lc-v">${result.occupancy}</span></div>` : ''}
-          ${result.propertyValueLakh ? `<div><span class="lc-k">Property value</span><span class="lc-v">${formatAmount(result.propertyValueLakh)}</span></div>` : ''}
-          ${showFinancialStat ? `<div><span class="lc-k">Financial eligibility</span><span class="lc-v">${formatAmount(result.financialEligibilityLakh!)}</span></div>` : ''}
-        </div>
-      </div>`
-          : ''
-      }
-
-      <div class="lc-field-label" id="lc-eligibility-by-lender-label" style="margin-top:14px">Eligibility by lender</div>
-      <div class="lc-lender-list" id="lc-lender-list">
-        ${
-          // Home Loan/LAP: same side-by-side lender comparison cards as Personal Loan, not the
-          // compact accordion rows other products use (direct instruction, 2026-11-02: "like we
-          // had our comparison for the personal loan build that for the home loan too").
-          result.product === 'Home loan' || result.product === 'Loan Against Property'
-            ? offers.map((o, i) => lenderCardHtml(o, i === 0, apiBase)).join('')
-            : offers
-                .map((o, i) => {
-                  const totalPayable = o.emi * o.tenureYears * 12;
-                  const totalInterest = Math.max(0, totalPayable - o.amountLakh * 100000);
-                  return `
-          <button class="lc-lender-row ${i === 0 ? 'lc-best' : ''}" type="button" data-lender-toggle="${i}" style="animation-delay:${i * 45}ms">
-            <div class="lc-lender-row-left">
-              <div class="lc-lender-logo">${logoHtml(o.name, apiBase)}</div>
-              <div>
-                ${i === 0 ? '<span class="lc-best-tag">Best offer</span>' : ''}
-                <span class="lc-lender-name">${o.name}</span>
-                <span class="lc-lender-rate">${o.rate}% p.a. · ${o.tenureYears} yr tenure</span>
-              </div>
-            </div>
-            <div class="lc-lender-row-right">
-              <div>
-                <div class="lc-lender-amount">${formatAmount(o.amountLakh)}</div>
-                <div class="lc-lender-emi">EMI ₹${o.emi.toLocaleString('en-IN')}/mo</div>
-              </div>
-              <span class="lc-lender-chevron">${ICON.chevronDown}</span>
-            </div>
-          </button>
-          <div class="lc-lender-detail lc-sanction" id="lc-lender-detail-${i}" style="display:none">
-            <div class="lc-eyebrow">${o.name} — full breakdown</div>
-            <div class="lc-amount">${formatAmount(o.amountLakh, 'full')}</div>
-            <div class="lc-amount-note">at ${o.rate}% p.a. over ${o.tenureYears} years</div>
-            <div class="lc-grid">
-              <div><span class="lc-k">Monthly EMI</span><span class="lc-v">₹${o.emi.toLocaleString('en-IN')}</span></div>
-              <div><span class="lc-k">Tenure</span><span class="lc-v">${o.tenureYears} years</span></div>
-              <div><span class="lc-k">Total payable</span><span class="lc-v">₹${Math.round(totalPayable).toLocaleString('en-IN')}</span></div>
-              <div><span class="lc-k">Total interest</span><span class="lc-v">₹${Math.round(totalInterest).toLocaleString('en-IN')}</span></div>
-            </div>
-            <div class="lc-select-offer-slot" data-select-offer-slot="${o.name}">
-              <button class="lc-ghost-btn lc-select-offer-btn" type="button" data-select-offer="${o.name}">Select this offer</button>
-            </div>
-          </div>`;
-                })
-                .join('')
-        }
-      </div>
-
-      ${rmCardHtml(result.rm, result.leadId)}
-      <div id="lc-gold-submit-slot">${result.product === 'Gold Loan' && result.leadCreated && best ? goldSubmitCardHtml(best, apiBase, result.isEstimate) : ''}</div>
-      <div id="lc-pan-offer"></div>
-      ${DISCLAIMER}
-      <button class="lc-ghost-btn" id="lc-btn-restart">Start a new check</button>
-    </div>
-  `;
+  return renderMultiLenderResultCard(result, apiBase);
 }
