@@ -88,14 +88,21 @@
 }
 
 /* ---------- panel ----------
-   Full-screen, per explicit request — do not revert this to a docked/floating
-   card size without being asked again.
+   Full-screen by default — still true for every existing embed that sets none of the variables
+   below, unchanged.
    --lc-panel-max-width (2026-10-23, additive): a host whose OWN layout is a centered, mobile-width
    column on desktop (e.g. a phone-simulating app shell) can cap and center the panel to match that
-   same column instead of it covering their whole browser viewport — margin-inline:auto correctly
-   centers a fixed, inset:0 element within its max-width even with left/right both pinned to 0.
-   Default is `none`, so every existing embed (nothing sets this) stays genuinely full-screen,
-   unchanged. */
+   same column instead of it covering their whole browser viewport.
+   --lc-panel-max-height / --lc-panel-margin-top/-right/-bottom/-left (2026-12-01, additive, ported
+   from widget/'s own equivalent feature — direct request: "it should be on the side like a popup
+   chatbot... a small window should open, not full screen"): with inset:0 establishing a
+   full-viewport box, an explicit margin on one side pins the (now capped-size) panel flush to that
+   edge, while the opposite side(s) stay at their default `auto` and absorb the remaining space —
+   same trick position:fixed centering always used. Set a pixel margin-right + margin-bottom (and a
+   max-width/max-height) to dock this as a bottom-right popup next to the launcher; leave all of
+   these unset for the original genuinely-full-screen behavior. Defaults (max-width/height: none/
+   100dvh, margins: 0/auto/auto/auto) reproduce the exact centered-full-height layout this already
+   had via the old margin-inline:auto rule, so nothing changes for any embed that doesn't set these. */
 .lc-panel{
   /* Establishes a size container (2026-10-23) so the mobile/desktop breakpoints below key off
    * THIS element's own rendered width, not the browser window's — needed because of
@@ -108,7 +115,11 @@
   container-name: lc-panel;
   position: fixed; inset: 0; z-index: 999999;
   max-width: var(--lc-panel-max-width, none);
-  margin-inline: auto;
+  max-height: var(--lc-panel-max-height, 100dvh);
+  margin-top: var(--lc-panel-margin-top, 0);
+  margin-right: var(--lc-panel-margin-right, auto);
+  margin-bottom: var(--lc-panel-margin-bottom, auto);
+  margin-left: var(--lc-panel-margin-left, auto);
   width: auto; height: auto;
   background: var(--lc-bg);
   border-radius: 0;
