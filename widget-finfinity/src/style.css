@@ -61,7 +61,7 @@
   right: var(--lc-launcher-right, 26px);
   left: var(--lc-launcher-left, auto);
   z-index: 999999;
-  width: 58px; height: 58px; border-radius: 50%;
+  width: 48px; height: 48px; border-radius: 50%;
   background: #0D1512;
   border: 1px solid var(--lc-line-strong); cursor: pointer;
   display: flex; align-items: center; justify-content: center;
@@ -133,7 +133,7 @@
    * @media (max-width:640px) override below) — a 400x640 popup makes no sense on a phone screen. */
   top: var(--lc-panel-top, auto);
   right: var(--lc-panel-right, 24px);
-  bottom: var(--lc-panel-bottom, 96px);
+  bottom: var(--lc-panel-bottom, 80px);
   left: var(--lc-panel-left, auto);
   z-index: 999999;
   /* Bug fixed 2026-12-01 (confirmed live: the whole panel went invisible) — width/height:auto only
