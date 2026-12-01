@@ -171,6 +171,7 @@ export class ChatWidget {
     const launcherBubble = document.createElement('div');
     launcherBubble.className = 'lc-launcher-bubble';
     launcherBubble.appendChild(launcherBubbleText);
+    launcherBubble.onclick = () => this.toggle();
 
     const launcher = document.createElement('button');
     launcher.className = 'lc-launcher';
