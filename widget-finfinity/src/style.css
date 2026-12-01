@@ -95,33 +95,30 @@
 /* Launcher face (2026-12-01, direct request: "pull the figma... widget face... add a text to the
    widget too like check ur eligibility") — the avatar asset is downloaded from Figma and served as
    a static file (test-page/assets/widget/launcher-avatar.png), fetched by absolute url against the
-   API base, same convention as the lender logos in resultCard.ts (never bundled/inlined). Shown by
-   default; swaps for the close icon once the panel is open, same toggle this used for the rotating
-   chat-bubble icon before. */
+   API base, same convention as the lender logos in resultCard.ts (never bundled/inlined).
+   2026-12-01 correction (direct request: "the women should stay it should not turn into a cross")
+   — stays visible at all times, open or closed; no more close-icon swap. */
 .lc-launcher-face{
   position: absolute; inset: 0; border-radius: 50%; overflow: hidden;
-  display: flex; transition: opacity .2s ease, transform .2s ease;
+  display: flex;
 }
 .lc-launcher-avatar{ width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
-.lc-launcher-close{
-  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-  opacity: 0; transform: scale(.6) rotate(-90deg); transition: opacity .2s ease, transform .2s ease;
-  pointer-events: none;
-}
-.lc-launcher-close svg{ width: 22px; height: 22px; stroke: var(--lc-primary); }
-.lc-launcher.lc-launcher-open .lc-launcher-face{ opacity: 0; transform: scale(.6) rotate(90deg); }
-.lc-launcher.lc-launcher-open .lc-launcher-close{ opacity: 1; transform: scale(1) rotate(0); }
 
 /* Speech-bubble nudge above the launcher — hidden once the panel is open (or the launcher itself is
    hidden). Positioned relative to the SAME fixed-position tokens as the launcher so it tracks any
-   host-side repositioning automatically. */
+   host-side repositioning automatically; the gap and the tail's horizontal offset are both sized
+   off the launcher's own 48px diameter so the tail always points at the avatar's actual center,
+   whatever --lc-launcher-right/-bottom a host sets (fixed pixel positioning, 2026-12-01 — direct
+   request: "the thought bubble doesnt look positioned perfectly", first version's tail landed to
+   the right of center because its own offset wasn't derived from the launcher's real geometry). */
 .lc-launcher-bubble{
   position: fixed;
-  bottom: calc(var(--lc-launcher-bottom, 26px) + 58px);
+  bottom: calc(var(--lc-launcher-bottom, 26px) + 48px + 18px);
   right: var(--lc-launcher-right, 26px);
   left: var(--lc-launcher-left, auto);
   z-index: 999999;
   max-width: 200px;
+  min-height: 1.3em;
   background: linear-gradient(180deg, #CBECE4, #1FC8A0);
   color: #0A1C17;
   font-family: var(--lc-font-display);
@@ -136,14 +133,20 @@
 .lc-launcher-bubble::after{
   content: '';
   position: absolute;
-  bottom: -7px; right: 28px;
+  bottom: -7px; right: 16px;
   width: 16px; height: 16px;
   background: #1FC8A0;
   clip-path: polygon(0 0, 100% 0, 0 100%);
 }
+.lc-launcher-bubble-cursor{
+  display: inline-block; width: 2px; height: 1em; margin-left: 2px;
+  background: #0A1C17; vertical-align: -0.15em;
+  animation: lc-bubble-cursor-blink 1s step-end infinite;
+}
+@keyframes lc-bubble-cursor-blink{ 50%{ opacity: 0; } }
 .lc-launcher.lc-launcher-open ~ .lc-launcher-bubble{ opacity: 0; transform: translateY(6px) scale(.95); pointer-events: none; }
 @media (max-width: 640px){
-  .lc-launcher-bubble{ bottom: calc(var(--lc-launcher-bottom-mobile, 16px) + 62px); right: var(--lc-launcher-right-mobile, 16px); }
+  .lc-launcher-bubble{ bottom: calc(var(--lc-launcher-bottom-mobile, 16px) + 52px + 18px); right: var(--lc-launcher-right-mobile, 16px); }
 }
 
 /* ---------- panel ----------

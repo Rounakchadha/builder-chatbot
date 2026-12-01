@@ -167,21 +167,23 @@ export class ChatWidget {
     const root = document.createElement('div');
     root.className = 'lc-root';
 
+    const launcherBubbleText = document.createElement('span');
     const launcherBubble = document.createElement('div');
     launcherBubble.className = 'lc-launcher-bubble';
-    launcherBubble.textContent = 'Check Your Eligibility';
+    launcherBubble.appendChild(launcherBubbleText);
 
     const launcher = document.createElement('button');
     launcher.className = 'lc-launcher';
     launcher.setAttribute('aria-label', 'Open loan eligibility chat');
     launcher.innerHTML = `
       <span class="lc-launcher-face"><img class="lc-launcher-avatar" src="${this.opts.apiBaseUrl}/assets/widget/launcher-avatar.png" alt="" /></span>
-      <span class="lc-launcher-close">${ICON.close}</span>
     `;
     launcher.onclick = () => this.toggle();
     if (this.opts.hideLauncher) {
       launcher.style.display = 'none';
       launcherBubble.style.display = 'none';
+    } else {
+      this.typeBubbleText(launcherBubbleText, 'Check Your Eligibility');
     }
 
     const panel = document.createElement('div');
@@ -331,6 +333,33 @@ export class ChatWidget {
   open(launchToken?: string): void {
     if (launchToken) this.launchToken = launchToken;
     this.toggle(true);
+  }
+
+  /** Types `text` into `el` one character at a time, like the bubble is being written live, with a
+   * blinking cursor span that's removed once typing finishes. Runs once, right after mount — not
+   * re-triggered by later open()/close() toggles, since the bubble itself is hidden (not destroyed)
+   * while the panel is open, so the fully-typed text is still there underneath when it reappears. */
+  private typeBubbleText(el: HTMLElement, text: string) {
+    const cursor = document.createElement('span');
+    cursor.className = 'lc-launcher-bubble-cursor';
+    el.textContent = '';
+    el.after(cursor);
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      el.textContent = text;
+      cursor.remove();
+      return;
+    }
+    let i = 0;
+    const tick = () => {
+      i += 1;
+      el.textContent = text.slice(0, i);
+      if (i < text.length) {
+        window.setTimeout(tick, 35 + Math.random() * 35);
+      } else {
+        window.setTimeout(() => cursor.remove(), 600);
+      }
+    };
+    window.setTimeout(tick, 500);
   }
 
   private toggle(force?: boolean) {
