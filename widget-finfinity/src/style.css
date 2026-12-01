@@ -61,7 +61,7 @@
   right: var(--lc-launcher-right, 26px);
   left: var(--lc-launcher-left, auto);
   z-index: 999999;
-  width: 48px; height: 48px; border-radius: 50%;
+  width: 56px; height: 56px; border-radius: 50%;
   background: #0D1512;
   border: 1px solid var(--lc-line-strong); cursor: pointer;
   display: flex; align-items: center; justify-content: center;
@@ -104,17 +104,18 @@
 }
 .lc-launcher-avatar{ width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
 
-/* Speech-bubble nudge above the launcher — hidden once the panel is open (or the launcher itself is
-   hidden). Positioned relative to the SAME fixed-position tokens as the launcher so it tracks any
-   host-side repositioning automatically; the gap and the tail's horizontal offset are both sized
-   off the launcher's own 48px diameter so the tail always points at the avatar's actual center,
-   whatever --lc-launcher-right/-bottom a host sets (fixed pixel positioning, 2026-12-01 — direct
-   request: "the thought bubble doesnt look positioned perfectly", first version's tail landed to
-   the right of center because its own offset wasn't derived from the launcher's real geometry). */
+/* Speech-bubble nudge beside the launcher — hidden once the panel is open (or the launcher itself
+   is hidden). 2026-12-01 correction (direct request: "the check ur eligibility thought icon should
+   be below on the left not on top it doenst look good") — moved from stacked above the circle to
+   sitting beside it on the left, bottom-edge aligned with the launcher instead of floating above
+   it; tail now points right, at the circle, instead of down. Still positioned off the SAME
+   fixed-position tokens as the launcher so it tracks any host-side repositioning automatically; the
+   gap is sized off the launcher's own 56px diameter so it never overlaps the circle, whatever
+   --lc-launcher-right/-bottom a host sets. */
 .lc-launcher-bubble{
   position: fixed;
-  bottom: calc(var(--lc-launcher-bottom, 26px) + 48px + 18px);
-  right: var(--lc-launcher-right, 26px);
+  bottom: var(--lc-launcher-bottom, 26px);
+  right: calc(var(--lc-launcher-right, 26px) + 56px + 14px);
   left: var(--lc-launcher-left, auto);
   z-index: 999999;
   max-width: 200px;
@@ -133,10 +134,11 @@
 .lc-launcher-bubble::after{
   content: '';
   position: absolute;
-  bottom: -7px; right: 16px;
+  top: 50%; right: -7px;
   width: 16px; height: 16px;
   background: #1FC8A0;
-  clip-path: polygon(0 0, 100% 0, 0 100%);
+  transform: translateY(-50%);
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
 }
 .lc-launcher-bubble-cursor{
   display: inline-block; width: 2px; height: 1em; margin-left: 2px;
@@ -144,9 +146,9 @@
   animation: lc-bubble-cursor-blink 1s step-end infinite;
 }
 @keyframes lc-bubble-cursor-blink{ 50%{ opacity: 0; } }
-.lc-launcher.lc-launcher-open ~ .lc-launcher-bubble{ opacity: 0; transform: translateY(6px) scale(.95); pointer-events: none; }
+.lc-launcher.lc-launcher-open ~ .lc-launcher-bubble{ opacity: 0; transform: translateX(6px) scale(.95); pointer-events: none; }
 @media (max-width: 640px){
-  .lc-launcher-bubble{ bottom: calc(var(--lc-launcher-bottom-mobile, 16px) + 52px + 18px); right: var(--lc-launcher-right-mobile, 16px); }
+  .lc-launcher-bubble{ bottom: var(--lc-launcher-bottom-mobile, 16px); right: calc(var(--lc-launcher-right-mobile, 16px) + 58px + 12px); }
 }
 
 /* ---------- panel ----------
@@ -325,8 +327,9 @@
 }
 .lc-row{ display:flex; gap:9px; align-items:flex-start; animation: lc-rise-in .32s cubic-bezier(.2,.7,.3,1) both; }
 .lc-row.lc-user{ justify-content:flex-end; }
-.lc-avatar{ width:26px;height:26px;border-radius:8px;background: var(--lc-primary-soft);flex-shrink:0;display:flex;align-items:center;justify-content:center;margin-top:2px; border: 1px solid var(--lc-line-strong); }
+.lc-avatar{ width:26px;height:26px;border-radius:50%;background: var(--lc-primary-soft);flex-shrink:0;display:flex;align-items:center;justify-content:center;margin-top:2px; border: 1px solid var(--lc-line-strong); overflow:hidden; }
 .lc-avatar svg{ width:13px;height:13px;stroke:var(--lc-primary); }
+.lc-avatar-img{ width:100%;height:100%;object-fit:cover;pointer-events:none; }
 .lc-bubble{ padding:11px 14px; border-radius:14px; font-size:13.5px; line-height:1.6; max-width: min(82%, 700px); width: fit-content; }
 .lc-row.lc-bot .lc-bubble{ background:var(--lc-panel-raised); border-top-left-radius:4px; color:var(--lc-ink); border: 1px solid var(--lc-line); }
 .lc-row.lc-bot .lc-bubble strong{ color: var(--lc-primary); }
@@ -770,7 +773,7 @@
  * know the real screen size, not the panel's. */
 @media (max-width: 640px){
   /* ---------- launcher: smaller and closer to the corner so it doesn't crowd thumb reach ---------- */
-  .lc-launcher{ width:52px; height:52px; bottom: var(--lc-launcher-bottom-mobile, 16px); right: var(--lc-launcher-right-mobile, 16px); }
+  .lc-launcher{ width:58px; height:58px; bottom: var(--lc-launcher-bottom-mobile, 16px); right: var(--lc-launcher-right-mobile, 16px); }
   /* ---------- panel: force genuinely full-screen on a real phone viewport, overriding the
      bottom-right popup defaults above (and any data-theme override) — a 400x640 popup box makes no
      sense on a screen that's barely bigger than that to begin with. Direct property values here

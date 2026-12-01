@@ -440,6 +440,12 @@ export class ChatWidget {
     });
   }
 
+  /** Same avatar as the launcher button (see buildDom) — shown next to every bot message instead of
+   * the generic bot-icon SVG, so the chat log reads as the same "person" the customer clicked on. */
+  private get botAvatarHtml(): string {
+    return `<img class="lc-avatar-img" src="${this.opts.apiBaseUrl}/assets/widget/launcher-avatar.png" alt="" />`;
+  }
+
   private appendUserBubble(text: string) {
     const row = document.createElement('div');
     row.className = 'lc-row lc-user';
@@ -452,7 +458,7 @@ export class ChatWidget {
   private async appendBotBubble(html: string, hint?: string | null) {
     const typingRow = document.createElement('div');
     typingRow.className = 'lc-row lc-bot';
-    typingRow.innerHTML = `<div class="lc-avatar">${ICON.bot}</div><div class="lc-typing"><span></span><span></span><span></span></div>`;
+    typingRow.innerHTML = `<div class="lc-avatar">${this.botAvatarHtml}</div><div class="lc-typing"><span></span><span></span><span></span></div>`;
     this.chatLogEl.appendChild(typingRow);
     this.scrollDown();
     await sleep(500);
@@ -460,7 +466,7 @@ export class ChatWidget {
 
     const row = document.createElement('div');
     row.className = 'lc-row lc-bot';
-    row.innerHTML = `<div class="lc-avatar">${ICON.bot}</div><div class="lc-bubble-wrap"><div class="lc-bubble">${html}</div>${
+    row.innerHTML = `<div class="lc-avatar">${this.botAvatarHtml}</div><div class="lc-bubble-wrap"><div class="lc-bubble">${html}</div>${
       hint ? `<div class="lc-hint">${hint}</div>` : ''
     }</div>`;
     this.chatLogEl.appendChild(row);
@@ -470,7 +476,7 @@ export class ChatWidget {
   private async appendLoadingThenBot(label: string, html: string, hint?: string | null) {
     const row = document.createElement('div');
     row.className = 'lc-row lc-bot';
-    row.innerHTML = `<div class="lc-avatar">${ICON.bot}</div><div class="lc-loading-row"><div class="lc-spinner"></div><span></span></div>`;
+    row.innerHTML = `<div class="lc-avatar">${this.botAvatarHtml}</div><div class="lc-loading-row"><div class="lc-spinner"></div><span></span></div>`;
     row.querySelector('span')!.textContent = label;
     this.chatLogEl.appendChild(row);
     this.scrollDown();
@@ -1280,7 +1286,7 @@ export class ChatWidget {
   private showLoadingRow(label: string): HTMLElement {
     const row = document.createElement('div');
     row.className = 'lc-row lc-bot';
-    row.innerHTML = `<div class="lc-avatar">${ICON.bot}</div><div class="lc-loading-row"><div class="lc-spinner"></div><span></span></div>`;
+    row.innerHTML = `<div class="lc-avatar">${this.botAvatarHtml}</div><div class="lc-loading-row"><div class="lc-spinner"></div><span></span></div>`;
     row.querySelector('span')!.textContent = label;
     this.chatLogEl.appendChild(row);
     this.scrollDown();
@@ -1347,7 +1353,7 @@ export class ChatWidget {
     this.clearComposer();
     const row = document.createElement('div');
     row.className = 'lc-row lc-bot';
-    row.innerHTML = `<div class="lc-avatar">${ICON.bot}</div><div class="lc-bubble"></div>`;
+    row.innerHTML = `<div class="lc-avatar">${this.botAvatarHtml}</div><div class="lc-bubble"></div>`;
     row.querySelector('.lc-bubble')!.textContent = message;
     this.chatLogEl.appendChild(row);
     const btn = document.createElement('button');
