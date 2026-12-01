@@ -88,9 +88,62 @@
 .lc-launcher:hover{ transform: scale(1.06); }
 .lc-launcher:active{ transform: scale(.97); }
 .lc-launcher svg{ width: 24px; height: 24px; stroke: var(--lc-primary); transition: transform .3s ease; }
-.lc-launcher.lc-launcher-open svg{ transform: rotate(90deg) scale(.9); }
 @media (prefers-reduced-motion: reduce){
   .lc-launcher::before{ animation: none; }
+}
+
+/* Launcher face (2026-12-01, direct request: "pull the figma... widget face... add a text to the
+   widget too like check ur eligibility") — the avatar asset is downloaded from Figma and served as
+   a static file (test-page/assets/widget/launcher-avatar.png), fetched by absolute url against the
+   API base, same convention as the lender logos in resultCard.ts (never bundled/inlined). Shown by
+   default; swaps for the close icon once the panel is open, same toggle this used for the rotating
+   chat-bubble icon before. */
+.lc-launcher-face{
+  position: absolute; inset: 0; border-radius: 50%; overflow: hidden;
+  display: flex; transition: opacity .2s ease, transform .2s ease;
+}
+.lc-launcher-avatar{ width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+.lc-launcher-close{
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  opacity: 0; transform: scale(.6) rotate(-90deg); transition: opacity .2s ease, transform .2s ease;
+  pointer-events: none;
+}
+.lc-launcher-close svg{ width: 22px; height: 22px; stroke: var(--lc-primary); }
+.lc-launcher.lc-launcher-open .lc-launcher-face{ opacity: 0; transform: scale(.6) rotate(90deg); }
+.lc-launcher.lc-launcher-open .lc-launcher-close{ opacity: 1; transform: scale(1) rotate(0); }
+
+/* Speech-bubble nudge above the launcher — hidden once the panel is open (or the launcher itself is
+   hidden). Positioned relative to the SAME fixed-position tokens as the launcher so it tracks any
+   host-side repositioning automatically. */
+.lc-launcher-bubble{
+  position: fixed;
+  bottom: calc(var(--lc-launcher-bottom, 26px) + 58px);
+  right: var(--lc-launcher-right, 26px);
+  left: var(--lc-launcher-left, auto);
+  z-index: 999999;
+  max-width: 200px;
+  background: linear-gradient(180deg, #CBECE4, #1FC8A0);
+  color: #0A1C17;
+  font-family: var(--lc-font-display);
+  font-weight: 600;
+  font-size: 14px;
+  line-height: 1.3;
+  padding: 12px 16px;
+  border-radius: 18px;
+  box-shadow: var(--lc-shadow-sm);
+  transition: opacity .2s ease, transform .2s ease;
+}
+.lc-launcher-bubble::after{
+  content: '';
+  position: absolute;
+  bottom: -7px; right: 28px;
+  width: 16px; height: 16px;
+  background: #1FC8A0;
+  clip-path: polygon(0 0, 100% 0, 0 100%);
+}
+.lc-launcher.lc-launcher-open ~ .lc-launcher-bubble{ opacity: 0; transform: translateY(6px) scale(.95); pointer-events: none; }
+@media (max-width: 640px){
+  .lc-launcher-bubble{ bottom: calc(var(--lc-launcher-bottom-mobile, 16px) + 62px); right: var(--lc-launcher-right-mobile, 16px); }
 }
 
 /* ---------- panel ----------

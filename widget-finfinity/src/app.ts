@@ -167,12 +167,22 @@ export class ChatWidget {
     const root = document.createElement('div');
     root.className = 'lc-root';
 
+    const launcherBubble = document.createElement('div');
+    launcherBubble.className = 'lc-launcher-bubble';
+    launcherBubble.textContent = 'Check Your Eligibility';
+
     const launcher = document.createElement('button');
     launcher.className = 'lc-launcher';
     launcher.setAttribute('aria-label', 'Open loan eligibility chat');
-    launcher.innerHTML = ICON.chat;
+    launcher.innerHTML = `
+      <span class="lc-launcher-face"><img class="lc-launcher-avatar" src="${this.opts.apiBaseUrl}/assets/widget/launcher-avatar.png" alt="" /></span>
+      <span class="lc-launcher-close">${ICON.close}</span>
+    `;
     launcher.onclick = () => this.toggle();
-    if (this.opts.hideLauncher) launcher.style.display = 'none';
+    if (this.opts.hideLauncher) {
+      launcher.style.display = 'none';
+      launcherBubble.style.display = 'none';
+    }
 
     const panel = document.createElement('div');
     panel.className = 'lc-panel';
@@ -284,6 +294,7 @@ export class ChatWidget {
 
     root.appendChild(panel);
     root.appendChild(launcher);
+    root.appendChild(launcherBubble);
     shadow.appendChild(root);
     this.hostEl = host;
     (this.opts.mountTo ?? document.body).appendChild(host);
