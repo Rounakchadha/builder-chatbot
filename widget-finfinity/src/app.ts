@@ -184,7 +184,7 @@ export class ChatWidget {
       launcher.style.display = 'none';
       launcherBubble.style.display = 'none';
     } else {
-      this.typeBubbleText(launcherBubbleText, 'Check Your Eligibility');
+      this.typeBubbleText(launcherBubble, launcherBubbleText, 'Check Your Eligibility');
     }
 
     const panel = document.createElement('div');
@@ -339,8 +339,9 @@ export class ChatWidget {
   /** Types `text` into `el` one character at a time, like the bubble is being written live, with a
    * blinking cursor span that's removed once typing finishes. Runs once, right after mount — not
    * re-triggered by later open()/close() toggles, since the bubble itself is hidden (not destroyed)
-   * while the panel is open, so the fully-typed text is still there underneath when it reappears. */
-  private typeBubbleText(el: HTMLElement, text: string) {
+   * while the panel is open, so the fully-typed text is still there underneath when it reappears.
+   * Kicks off the 30s-on/30s-off visibility cycle (bubbleEl) once typing is done. */
+  private typeBubbleText(bubbleEl: HTMLElement, el: HTMLElement, text: string) {
     const cursor = document.createElement('span');
     cursor.className = 'lc-launcher-bubble-cursor';
     el.textContent = '';
@@ -348,6 +349,7 @@ export class ChatWidget {
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       el.textContent = text;
       cursor.remove();
+      this.startBubbleCycle(bubbleEl);
       return;
     }
     let i = 0;
@@ -358,9 +360,23 @@ export class ChatWidget {
         window.setTimeout(tick, 35 + Math.random() * 35);
       } else {
         window.setTimeout(() => cursor.remove(), 600);
+        this.startBubbleCycle(bubbleEl);
       }
     };
     window.setTimeout(tick, 500);
+  }
+
+  /** Direct request: "the bubble should vanish after 30 seconds and should reappear after 30
+   * seconds" — a plain repeating on/off cycle via the .lc-launcher-bubble-faded class (the
+   * panel-open override in style.css always wins regardless of where this cycle currently is, so
+   * the two never fight each other). */
+  private startBubbleCycle(bubbleEl: HTMLElement) {
+    let faded = false;
+    const intervalId = window.setInterval(() => {
+      faded = !faded;
+      bubbleEl.classList.toggle('lc-launcher-bubble-faded', faded);
+    }, 30_000);
+    this.cleanupFns.push(() => window.clearInterval(intervalId));
   }
 
   private toggle(force?: boolean) {

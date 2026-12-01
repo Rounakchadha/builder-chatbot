@@ -149,6 +149,10 @@
 }
 @keyframes lc-bubble-cursor-blink{ 50%{ opacity: 0; } }
 .lc-launcher.lc-launcher-open ~ .lc-launcher-bubble{ opacity: 0; transform: translateY(50%) translateX(6px) scale(.95); pointer-events: none; }
+/* 30s-on/30s-off nudge cycle (direct request: "the bubble should vanish after 30 seconds and
+   should reappear after 30 seconds") — toggled by app.ts's startBubbleCycle, not CSS alone, since
+   a pure CSS animation can't be paused/resumed cleanly against the panel-open override above. */
+.lc-launcher-bubble.lc-launcher-bubble-faded{ opacity: 0; pointer-events: none; }
 @media (max-width: 640px){
   .lc-launcher-bubble{
     bottom: calc(var(--lc-launcher-bottom-mobile, 16px) + 29px);
@@ -157,6 +161,12 @@
     padding: 9px 14px;
     white-space: normal;
   }
+  /* Launcher circle hidden once the panel is open on mobile only (direct request: "in mobile since
+     the chatbot opens in full screen once the window opens the widget circle should vanish") — on
+     desktop the popup panel sits beside the circle and both stay visible together (see the
+     2026-12-01 note on .lc-launcher-face above); on a real phone the panel covers the whole screen,
+     so the circle underneath serves no purpose and just floats on top of the close button. */
+  .lc-launcher.lc-launcher-open{ display: none; }
 }
 
 /* ---------- panel ----------
