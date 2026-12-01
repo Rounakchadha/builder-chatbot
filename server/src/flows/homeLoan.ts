@@ -881,7 +881,11 @@ export async function computeResultPayload(ctx: StepContext): Promise<Eligibilit
     // segment/email are all already collected — fire CIS's webhook here with the full picture,
     // rather than generically at lead-creation time (2026-11-06: fire once all the relevant info for
     // this product is in hand). Skipped for a reused lead, same as the RM-summary-email dedupe.
-    if (builderLeadId && !lead.reused) {
+    // leadSource === 'CIS' (2026-12-01 fix): this webhook is CIS's own, not a generic one — it was
+    // firing for every lead regardless of where they came from, including pure Finfinity-site
+    // traffic with no CIS involvement at all. leadSource is only ever set to 'CIS' when a launch
+    // token was present (see chat.ts's beginNewSession) — unset otherwise.
+    if (builderLeadId && !lead.reused && ctx.answers.leadSource === 'CIS') {
       void sendLeadCreatedWebhook({
         leadId: builderLeadId,
         name: a.name as string | undefined,

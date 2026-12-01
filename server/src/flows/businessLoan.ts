@@ -574,7 +574,8 @@ export const businessLoanSteps: StepDefinition[] = [
     // info for this product is in hand). monthly_income = annual profit / 12, per instruction.
     onAnswer: (parsed, ctx) => {
       const leadId = ctx.answers.blLeadId as string | undefined;
-      if (!leadId || ctx.answers.blLeadReused) return;
+      // leadSource === 'CIS' (2026-12-01 fix): see homeLoan.ts's call site for the full explanation.
+      if (!leadId || ctx.answers.blLeadReused || ctx.answers.leadSource !== 'CIS') return;
       void sendLeadCreatedWebhook({
         leadId,
         name: ctx.answers.name as string | undefined,

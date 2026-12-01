@@ -196,7 +196,8 @@ export const loanAgainstSharesSteps: StepDefinition[] = [
       // lasLoanAmount is already collected by this point (asked earlier in this flow, before lead
       // creation) — fire CIS's webhook here, with the full picture, rather than at lead-creation
       // time generically (2026-11-06: fire once all the relevant info for this product is in hand).
-      if (lasLeadResult.builderLeadId && !lasLeadResult.reused) {
+      // leadSource === 'CIS' (2026-12-01 fix): see homeLoan.ts's call site for the full explanation.
+      if (lasLeadResult.builderLeadId && !lasLeadResult.reused && ctx.answers.leadSource === 'CIS') {
         void sendLeadCreatedWebhook({
           leadId: lasLeadResult.builderLeadId,
           name: ctx.answers.name as string | undefined,

@@ -25,7 +25,10 @@ const EMPLOYER_OTHER = 'Others';
  * plCreateLead — isApplicable on both makes them mutually exclusive per conversation, so this never
  * fires twice for the same lead. */
 function firePlWebhook(ctx: StepContext, leadResult: LeadSyncResult): void {
-  if (!leadResult.builderLeadId || leadResult.reused) return;
+  // leadSource === 'CIS' (2026-12-01 fix): this is CIS's own webhook — was firing for every lead
+  // regardless of source, including pure Finfinity-site traffic. See homeLoan.ts's call site for
+  // the full explanation.
+  if (!leadResult.builderLeadId || leadResult.reused || ctx.answers.leadSource !== 'CIS') return;
   void sendLeadCreatedWebhook({
     leadId: leadResult.builderLeadId,
     name: ctx.answers.name as string | undefined,

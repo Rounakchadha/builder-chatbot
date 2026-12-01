@@ -128,7 +128,8 @@ export const goldLoanSteps: StepDefinition[] = [
     // relevant info for this product is in hand).
     onAnswer: (parsed, ctx) => {
       const glLeadResult = ctx.answers.glLeadResult as LeadSyncResult | undefined;
-      if (!glLeadResult?.builderLeadId || glLeadResult.reused) return;
+      // leadSource === 'CIS' (2026-12-01 fix): see homeLoan.ts's call site for the full explanation.
+      if (!glLeadResult?.builderLeadId || glLeadResult.reused || ctx.answers.leadSource !== 'CIS') return;
       void sendLeadCreatedWebhook({
         leadId: glLeadResult.builderLeadId,
         name: ctx.answers.name as string | undefined,
