@@ -328,7 +328,15 @@ export class ChatWidget {
     this.launcherEl.classList.toggle('lc-launcher-open', open);
     // Body-scroll-lock (security-review finding, 2026-10-23) — the panel is a full-screen overlay
     // (z-index: 999999; inset: 0), but the host page behind it could still scroll while it was open.
-    document.body.style.overflow = open ? 'hidden' : '';
+    // Bug fixed 2026-12-01 (direct request: docked as a small popup, "when the bot opens the rest
+    // of the screen stops moving cant scroll") — locking the background only makes sense when the
+    // panel genuinely covers the whole screen. Once a host sets --lc-panel-max-width (the popup
+    // mode), the panel no longer blocks the page underneath it, so locking scroll there just breaks
+    // normal page use for no reason. Read back the panel's own computed max-width to tell the two
+    // cases apart at runtime, rather than needing a separate opt-in flag a host would have to
+    // remember to set alongside the sizing variables.
+    const isFullScreen = getComputedStyle(this.panelEl).maxWidth === 'none';
+    document.body.style.overflow = open && isFullScreen ? 'hidden' : '';
     if (open) {
       const firstFocusable = this.panelEl.querySelector<HTMLElement>('input, button:not([disabled])');
       firstFocusable?.focus();

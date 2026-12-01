@@ -78,7 +78,13 @@
   0% { opacity: .35; transform: scale(.92); }
   100% { opacity: 0; transform: scale(1.35); }
 }
-.lc-panel.lc-open ~ .lc-launcher{ opacity: 0; pointer-events: none; transform: scale(.8); }
+/* Bug fixed 2026-12-01 (direct request: "the widget circle still visible when the bot window
+   opens") — this used to hide the launcher entirely whenever the panel opened. Redundant in genuine
+   full-screen mode anyway (the panel's own z-index:999999 already covers a same-stacking-level
+   sibling with no explicit z-index of its own, regardless of DOM order), and actively wrong once a
+   host docks the panel as a small popup — the launcher sits right next to it and should stay
+   visible, same as any normal chat widget. The rotated icon (.lc-launcher-open below) is what
+   signals "open" now, not disappearing. */
 .lc-launcher:hover{ transform: scale(1.06); }
 .lc-launcher:active{ transform: scale(.97); }
 .lc-launcher svg{ width: 24px; height: 24px; stroke: var(--lc-primary); transition: transform .3s ease; }
@@ -122,8 +128,13 @@
   margin-left: var(--lc-panel-margin-left, auto);
   width: auto; height: auto;
   background: var(--lc-bg);
-  border-radius: 0;
-  box-shadow: none;
+  /* --lc-panel-radius (2026-12-01, additive, direct request: "make the corners rounded") — default
+   * 0 keeps every full-screen embed's square edges exactly as before; a host docking this as a
+   * popup can set a real radius (e.g. 16px) to match. --lc-panel-shadow alongside it for the same
+   * reason — a flush full-screen edge has nothing to cast a shadow against, but a floating popup
+   * reads better with one; default none, same backward-compatible reasoning. */
+  border-radius: var(--lc-panel-radius, 0);
+  box-shadow: var(--lc-panel-shadow, none);
   display: flex;
   flex-direction: column;
   overflow: hidden;
