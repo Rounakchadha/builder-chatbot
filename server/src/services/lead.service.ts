@@ -1,9 +1,11 @@
 import { Prisma } from '@prisma/client';
 import { env } from '../config/env';
+import { isSandboxPan } from '../config/sandbox';
 import { encryptPii } from '../lib/crypto';
 import { logger } from '../lib/logger';
 import { prisma } from '../lib/prisma';
 import { finfinityClient } from './finfinityClient';
+import { journeyWorkflowService } from './journeyWorkflow.service';
 
 export interface LeadProfile {
   conversationId: string;
@@ -179,6 +181,14 @@ class RealLeadService implements LeadService {
       ? `+91 ${lead.rm_mobile_number.slice(0, 5)} ${lead.rm_mobile_number.slice(5)}`
       : lead.rm_mobile_number;
     const rm = lead.rm_name && lead.rm_email && rmPhone ? { name: lead.rm_name, email: lead.rm_email, phone: rmPhone } : undefined;
+
+    // 2026-12-07: sync Bitsflow's own journey state right after each real milestone call — see
+    // journeyWorkflow.service.ts's own doc comment. Skipped for Gold Loan: CIS's doc states its
+    // backend advances current_page automatically for this product, no journeyWorkflow hit needed.
+    if (productCode !== 'GL') {
+      await journeyWorkflowService.advance(String(lead.leadid), lead.leadid, profile.token, 1);
+    }
+
     return { builderLeadId: String(lead.leadid), status: 'synced', rm };
   }
 
@@ -227,6 +237,13 @@ class RealLeadService implements LeadService {
       },
       { token },
     );
+
+    // 2026-12-07: per CIS's documented sequence, updatelead is followed by a LOOP of journeyWorkflow
+    // hits (their internal page machine advances through several intermediate pages this one call
+    // triggers) — LAP's loop is 3 hits, HL's is 4 (doc-observed counts, unconfirmed against live
+    // response shape yet — see journeyWorkflow.service.ts).
+    const isLap = mapLoanType(financials.loanType) === 'lap';
+    await journeyWorkflowService.advance(leadId, Number(leadId), token, isLap ? 3 : 4);
   }
 
   async setOfferTenure(leadId: string, tenureMonths: number, token?: string): Promise<void> {
@@ -237,11 +254,31 @@ class RealLeadService implements LeadService {
       { leadid: Number(leadId), hasMultipleTenure: 'N', tenure: String(tenureMonths) },
       { token },
     );
+
+    // 2026-12-07: single journeyWorkflow hit after tenure selection, same for every product that
+    // calls this (HL/LAP -> /SetCustomerLoanDetail, PL -> /PLAddressSelection) — see
+    // journeyWorkflow.service.ts's own doc comment.
+    await journeyWorkflowService.advance(leadId, Number(leadId), token, 1);
   }
 
 }
 
-export const leadService: LeadService = env.FINFINITY_API_BASE_URL ? new RealLeadService() : new MockLeadService();
+const configuredLeadService: LeadService = env.FINFINITY_API_BASE_URL ? new RealLeadService() : new MockLeadService();
+const sandboxLeadService: LeadService = new MockLeadService();
+
+/** Same per-call sandbox routing as pan/bureau/dedupe.service.ts. Bug fixed 2026-12-03 (real
+ * failure: Sai testing the CIS reviewer sandbox identity on Loan Against Securities hit
+ * "createLead: no remoteCustomerId on this conversation" — lead creation was the one real-backend
+ * call in the whole journey that was never gated for a sandbox identity, since it only ever existed
+ * for a Google Play reviewer who apparently never reached a lead-creation step before this).
+ * `updateLead`/`setOfferTenure` take a `leadId`, not a PAN — routed by whether that id is one of
+ * MockLeadService's own `MOCK-<conversationId prefix>` ids instead, which a sandbox customer's
+ * createLead (below) always produces. */
+export const leadService: LeadService = {
+  createLead: (profile) => (isSandboxPan((profile as EnsureLeadInput).rawPan) ? sandboxLeadService : configuredLeadService).createLead(profile),
+  updateLead: (leadId, financials, token) => (leadId.startsWith('MOCK-') ? sandboxLeadService : configuredLeadService).updateLead(leadId, financials, token),
+  setOfferTenure: (leadId, tenureMonths, token) => (leadId.startsWith('MOCK-') ? sandboxLeadService : configuredLeadService).setOfferTenure(leadId, tenureMonths, token),
+};
 
 export interface EnsureLeadInput extends LeadProfile {
   /** Raw PAN (never logged/persisted anywhere unencrypted) — only needed here to populate the

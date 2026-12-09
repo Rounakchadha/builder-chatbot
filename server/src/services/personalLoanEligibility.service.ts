@@ -98,6 +98,10 @@ export interface PlLenderEligibility {
    * rate/amount/fee, computed by the pre-check service from its own FOIR ceiling. See that
    * project's gates.ts/pricing.ts. Undefined entirely on the mock service. */
   estimatedRatePercent?: number;
+  /** This lender's own FOIR ceiling (whole percent, e.g. 60 for 60%) — always present, eligible or
+   * not, matching how Bitsflow's real financerwiseeligibility response always includes `foir` per
+   * lender. Added 2026-12-02 per direct request. */
+  foirCapPercent?: number;
   maxEligibleAmount?: number;
   processingFeePercentMin?: number;
   /** Only present when eligible — this lender's own longest offered tenure for this applicant
@@ -176,6 +180,7 @@ class RealPersonalLoanEligibilityService implements PersonalLoanEligibilityServi
         eligible: result.eligible,
         reasons: result.reasons,
         estimatedRatePercent: result.estimatedRatePercent,
+        foirCapPercent: result.foirCapPercent,
         maxEligibleAmount: result.maxEligibleAmount,
         processingFeePercentMin: result.processingFeePercentMin,
         maxTenureMonths: result.maxTenureMonths,

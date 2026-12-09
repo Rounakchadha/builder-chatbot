@@ -1,19 +1,11 @@
-import { CHECK_ELIGIBILITY, CHECK_EXISTING_APPLICATION, type ChatTurnResponse, type InputSpec } from '@builder-chatbot/shared';
+import { CHECK_ELIGIBILITY, CHECK_EXISTING_APPLICATION, type ChatTurnResponse, type EligibilityResultPayload } from '@builder-chatbot/shared';
 import { ChatApi, SessionExpiredError, describeApiError } from './api';
 import finfinityLogo from './assets/finfinity-logo.svg?raw';
 import { ICON } from './icons';
 import { ProfilePanel } from './profilePanel';
 import { renderResultCard, rmCardHtml, lenderThankYouHtml } from './resultCard';
-// `?inline` gets the fully-processed CSS (Tailwind included) as a plain string instead of Vite
-// auto-injecting it into the host page's <head> — we inject it ourselves into a shadow root
-// instead, so none of it (including Tailwind's global Preflight reset) ever touches the host
-// page's own elements, and none of the host page's own global CSS leaks in either.
 import widgetStyles from './style.css?inline';
 
-// Security-review finding, 2026-10-23: localStorage throws in Safari private browsing (and can
-// throw under some locked-down browser/extension policies) — every call here used to assume it
-// always just works, which would crash widget init outright in those cases. A failed read/write is
-// treated as "nothing stored" / "couldn't persist", never a crash.
 function safeGetItem(key: string): string | null {
   try {
     return localStorage.getItem(key);
@@ -25,23 +17,18 @@ function safeSetItem(key: string, value: string): void {
   try {
     localStorage.setItem(key, value);
   } catch {
-    // Not persisted this time — the customer just re-answers on their next visit, same as a first-time visitor.
+    // Ignore storage errors in private browsing / locked-down policies
   }
 }
 function safeRemoveItem(key: string): void {
   try {
     localStorage.removeItem(key);
   } catch {
-    // Nothing to clean up if it was never written in the first place.
+    // Nothing to clean up
   }
 }
 
 const STORAGE_KEY = 'lc_session_token_v1';
-// Public, documented key name (see test-page's admin control) — a separate token from
-// STORAGE_KEY, pointing at a short-lived, server-side "already verified this mobile+OTP" record
-// (see server/src/services/identity.service.ts). Present only once mobile+OTP has actually been
-// verified; sent back on the next brand-new session so it can skip asking for both again, as
-// long as it's still within the remembered window.
 const IDENTITY_STORAGE_KEY = 'lc_identity_token_v1';
 const LOADING_LABEL: Record<string, string> = {
   dedupeCheck: 'Checking your details…',
@@ -50,10 +37,6 @@ const LOADING_LABEL: Record<string, string> = {
   bureauFetchNotFound: 'Fetching your credit report…',
   result: 'Checking your eligibility across lenders…',
 };
-// The server runs the NEXT auto-step's real work (a bank API call that can take a few seconds)
-// inside the same request that answers the step named here — the client has no visibility into
-// that wait until the response finally comes back. Keyed by the step being submitted/continued,
-// so the right spinner label shows up immediately, before the wait, not after it.
 const NEXT_STEP_LOADING_LABEL: Record<string, string> = {
   mobile: 'Sending you a one-time code…',
   pan: 'Looking up your details…',
@@ -62,37 +45,51 @@ const NEXT_STEP_LOADING_LABEL: Record<string, string> = {
   otpBureauNotFound: 'Fetching your credit report…',
   panDuplicateChoice: 'One moment…',
   emailDuplicateChoice: 'One moment…',
-  // PAN is never asked again in Business Loan (2026-10-21 instruction) — blLoanPurpose leads
-  // straight into blPanAutoFill (silent) then blGstLookup's real API call, so this is the one spot
-  // that needs a spinner label or that whole gap would show nothing at all until the GST
-  // question/offers finally appeared.
   blLoanPurpose: 'Looking up your business details…',
-  // 'profileSummary' (Home Loan/LAP) and 'glProfileSummary' (Gold Loan) aren't here — they get the
-  // dedicated skeleton card (showSkeletonCard) instead, since those compute a real eligibility
-  // amount. Business Loan/LAS never compute one at all (lead-only, no eligibility/offers — see
-  // businessLoan.ts/loanAgainstShares.ts's own doc comments), so that skeleton's amount+stats shape
-  // would visually promise a number that never appears — this plainer spinner is the right fit
-  // instead (2026-10-21 — previously showed nothing at all here).
   blProfileSummary: 'Submitting your application…',
   lasProfileSummary: 'Submitting your application…',
 };
 
+const PRODUCT_META: Record<string, { icon: string; subtitle: string }> = {
+  'home loan': { icon: ICON.home, subtitle: 'Buy, build or renovate · up to 30 yrs' },
+  'loan against property': { icon: ICON.building, subtitle: 'Unlock value from property you own' },
+  'personal loan': { icon: ICON.wallet, subtitle: 'Weddings, travel, medical · no collateral' },
+  'gold loan': { icon: ICON.coins, subtitle: 'Instant funds against your gold' },
+  'business loan': { icon: ICON.briefcase, subtitle: 'Working capital & expansion' },
+  'loan against securities': { icon: ICON.trendUp, subtitle: 'Borrow against shares & mutual funds' },
+};
+
+const INCOME_QUICK_CHIPS: Array<{ label: string; value: string }> = [
+  { label: '₹50k', value: '50000' },
+  { label: '₹1 lakh', value: '100000' },
+  { label: '₹1.5 lakh', value: '150000' },
+  { label: '₹2 lakh', value: '200000' },
+];
+
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function welcomeIconForOption(label: string): string {
+  const lower = label.toLowerCase();
+  if (lower.includes('eligib')) return ICON.shieldCheck;
+  if (lower.includes('existing') || lower.includes('track') || lower.includes('status')) return ICON.search;
+  if (lower.includes('compare') || lower.includes('rate')) return ICON.scales;
+  if (lower.includes('expert') || lower.includes('talk')) return ICON.headset;
+  return ICON.shieldCheck;
+}
+
 export interface ChatWidgetOptions {
   apiBaseUrl: string;
-  mountTo?: HTMLElement; // defaults to document.body
-  /** Skips rendering the widget's own floating round launcher button — for a host page that
-   * already has its own chat-entry-point UI and wants to open this widget from that instead (see
-   * the public `open()` method below). The panel itself still renders normally once opened. */
+  mountTo?: HTMLElement;
   hideLauncher?: boolean;
-  /** Re-skins the widget to match a host site's own brand (2026-10-23) — a plain map of this
-   * widget's own PUBLIC theme tokens (see style.css's `.lc-root` for the full `--lc-theme-*` list —
-   * bg/panel/panel-raised/primary/primary-dim/primary-ink/ink/user-bubble/font — plus the launcher's
-   * own `--lc-launcher-bottom`/`-right`/`-left`) to the values that site wants, e.g.
-   * `{ '--lc-theme-primary': '#945ef0', '--lc-theme-font': 'Poppins, sans-serif', '--lc-launcher-right': '96px' }`.
-   * Anything left out keeps its existing default — this is purely additive, so a host that never
-   * sets this gets pixel-identical output to before this option existed. Applied as inline styles
-   * on the widget's own mount point (never the host page), so it can never leak into or affect
-   * anything else on that page. */
   theme?: Record<string, string>;
 }
 
@@ -100,11 +97,11 @@ export class ChatWidget {
   private api: ChatApi;
   private sessionToken: string | null = null;
   private started = false;
+  /** Set on every renderTurn — lets a reopen (see toggle()) tell whether the server's state has
+   * actually moved on since the panel was last shown, without having to guess from an idle timer. */
+  private lastStepId: string | null = null;
+  private lastResult: EligibilityResultPayload | null = null;
   private resultCardShown = false;
-  /** Set by submitUserValue when a submission (currently: OTP) shouldn't add its chat bubble until
-   * we actually know it was accepted — an OTP retry loop would otherwise leave a stack of
-   * identical, uninformative "••••••" bubbles in the log for every wrong attempt. Consumed (shown,
-   * or discarded on error) the next time renderTurn runs. */
   private pendingUserBubbleText: string | null = null;
   private resultCollapsed = false;
   private panOfferOffered = false;
@@ -113,27 +110,17 @@ export class ChatWidget {
   private statusActionsShown = false;
   private profilePanel!: ProfilePanel;
 
-  /** Bumped before every chat-affecting request (main send path, restart) — security-review
-   * finding, 2026-10-23: a response landing after a newer one started (e.g. "Start over" clicked
-   * while a reply was still in flight) used to just overwrite whatever the newer request had
-   * already rendered. A request only applies its result if this counter still matches the value it
-   * captured when it started. */
   private requestGen = 0;
-  /** Caps how many times start() can recurse on a SessionExpiredError in a row — without this, a
-   * permanently-invalid stored identity token could make it call itself forever (security-review
-   * finding, 2026-10-23). */
   private startRetryCount = 0;
   private hostEl: HTMLElement | null = null;
   private cleanupFns: Array<() => void> = [];
-  /** Set only by a launchToken passed into open() — a one-time, server-to-server-issued value (see
-   * externalLaunch.service.ts), never persisted to localStorage like STORAGE_KEY/IDENTITY_STORAGE_KEY
-   * above, since it's single-use and tied to this one open() call, not something to resume later. */
   private launchToken: string | null = null;
 
   private panelEl!: HTMLDivElement;
   private launcherEl!: HTMLButtonElement;
   private bodyEl!: HTMLDivElement;
   private chatLogEl!: HTMLDivElement;
+  private networkBannerEl!: HTMLDivElement;
   private composerEl!: HTMLDivElement;
   private resultContainerEl!: HTMLDivElement;
   private progressFillEl!: HTMLDivElement;
@@ -147,14 +134,7 @@ export class ChatWidget {
   }
 
   private buildDom() {
-    // A shadow root gives full style encapsulation in both directions — the host page's global
-    // CSS (resets, frameworks, its own Tailwind build) can't reach in, and nothing in here
-    // (Tailwind's Preflight included) can leak out onto the host page. See widgetStyles above.
     const host = document.createElement('div');
-    // Custom properties inherit through a shadow boundary even though regular styles don't, so
-    // setting these here (on the LIGHT-DOM host, before the shadow root even exists) is enough for
-    // style.css's `var(--lc-x, <default>)` tokens inside the shadow tree to pick them up — see
-    // ChatWidgetOptions.theme's own doc comment for why this is safe to leave unset.
     if (this.opts.theme) {
       for (const [prop, value] of Object.entries(this.opts.theme)) host.style.setProperty(prop, value);
     }
@@ -189,9 +169,6 @@ export class ChatWidget {
 
     const panel = document.createElement('div');
     panel.className = 'lc-panel';
-    // Accessibility (security-review finding, 2026-10-23): this panel is a full-screen modal overlay
-    // with no dialog semantics at all before this — a screen reader had no way to know it was a
-    // dialog, or that content inside it was the only thing that mattered while open.
     panel.setAttribute('role', 'dialog');
     panel.setAttribute('aria-modal', 'true');
     panel.setAttribute('aria-label', 'Loan eligibility assistant');
@@ -206,21 +183,15 @@ export class ChatWidget {
               <p>Typically replies instantly</p>
             </div>
           </div>
-          <!-- A direct sibling of -left/-right (not nested inside -right) so the mobile media
-               query can force it onto its own full-width, centered row below both — see
-               .lc-progress-wrap's mobile rule. On desktop this sits exactly where it always did,
-               between the logo and the buttons, same visual order as before. -->
           <div class="lc-progress-wrap">
             <div class="lc-progress-label">
               <span class="lc-progress-step">Getting started</span>
               <span class="lc-progress-pct"></span>
             </div>
-            <div class="lc-progress-track"><div class="lc-progress-fill"></div><div class="lc-progress-rest"></div></div>
+            <div class="lc-progress-track"><div class="lc-progress-fill"></div></div>
           </div>
           <div class="lc-masthead-right">
             <button class="lc-start-over" type="button" aria-label="Start over" title="Start over">${ICON.restart} <span>Start over</span></button>
-            <!-- Mobile-only — see .lc-sidebar-toggle's media query. Desktop keeps the sidebar
-                 permanently docked (no toggle needed there at all). -->
             <button class="lc-sidebar-toggle" type="button" aria-label="View your details" title="Your details">${ICON.user}</button>
             <button class="lc-close" type="button" aria-label="Close chat" title="Close">${ICON.close}</button>
           </div>
@@ -229,9 +200,9 @@ export class ChatWidget {
       <div class="lc-content-row">
         <div class="lc-body">
           <div class="lc-chat-log"></div>
+          <div class="lc-network-banner" style="display:none" role="status" aria-live="polite"></div>
           <div class="lc-composer"></div>
         </div>
-        <!-- Mobile-only backdrop behind the sidebar-as-drawer — see .lc-sidebar-backdrop's media query. -->
         <div class="lc-sidebar-backdrop"></div>
         <aside class="lc-sidebar">
           <div class="lc-sidebar-header">
@@ -247,13 +218,13 @@ export class ChatWidget {
     `;
     panel.querySelector<HTMLButtonElement>('.lc-close')!.onclick = () => this.toggle(false);
     panel.querySelector<HTMLButtonElement>('.lc-start-over')!.onclick = () => {
-      // Ported from widget/ (2026-11-20) — a native browser confirm() can't be styled at all and
-      // looked completely out of place against this app's own themed UI.
-      this.showConfirmDialog('Start a new eligibility check?', 'This will discard your current progress.', () => this.restart());
+      this.showConfirmDialog(
+        'Start a new eligibility check?',
+        'This clears your answers so far. Your verified number and saved details stay safe.',
+        () => this.restart(),
+      );
     };
 
-    // Mobile only (see CSS) — on desktop the sidebar is always visible and these three elements
-    // are display:none, so this wiring is simply inert there.
     const sidebarEl = panel.querySelector<HTMLElement>('.lc-sidebar')!;
     const sidebarBackdropEl = panel.querySelector<HTMLElement>('.lc-sidebar-backdrop')!;
     const openSidebar = () => {
@@ -278,11 +249,10 @@ export class ChatWidget {
     );
     this.bodyEl = panel.querySelector('.lc-body')!;
     this.chatLogEl = panel.querySelector('.lc-chat-log')!;
-    // Screen readers announce new bot messages as they arrive (security-review finding, 2026-10-23
-    // — there was no aria-live region at all, so a screen-reader user got no indication a reply had
-    // come in beyond re-scanning the whole log).
     this.chatLogEl.setAttribute('aria-live', 'polite');
+    this.networkBannerEl = panel.querySelector('.lc-network-banner')!;
     this.composerEl = panel.querySelector('.lc-composer')!;
+    this.wireNetworkStatus();
     this.progressFillEl = panel.querySelector('.lc-progress-fill')!;
     this.progressStepEl = panel.querySelector('.lc-progress-step')!;
     this.progressPctEl = panel.querySelector('.lc-progress-pct')!;
@@ -295,6 +265,42 @@ export class ChatWidget {
       if (e.key === 'Tab') this.trapFocus(e);
     });
 
+    // Keep background host page completely still whenever the cursor is over the chatbot panel:
+    // 1) stopPropagation() prevents host smooth-scroll libraries (e.g. Lenis/window wheel listeners)
+    //    from scrolling the page underneath.
+    // 2) preventDefault() when the hovered inner container can't scroll further in the wheel
+    //    direction (or doesn't overflow yet) stops native browser scroll-chaining to the host page.
+    panel.addEventListener(
+      'wheel',
+      (e: WheelEvent) => {
+        e.stopPropagation();
+        const path = e.composedPath();
+        let scroller: HTMLElement | null = null;
+        for (const node of path) {
+          if (node === panel) break;
+          if (node instanceof HTMLElement) {
+            const style = getComputedStyle(node);
+            const canOverflowY = style.overflowY === 'auto' || style.overflowY === 'scroll';
+            if (canOverflowY && node.scrollHeight > node.clientHeight + 1) {
+              scroller = node;
+              break;
+            }
+          }
+        }
+        if (!scroller) {
+          e.preventDefault();
+          return;
+        }
+        const atTop = scroller.scrollTop <= 0;
+        const atBottom = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1;
+        if ((e.deltaY < 0 && atTop) || (e.deltaY > 0 && atBottom)) {
+          e.preventDefault();
+        }
+      },
+      { passive: false },
+    );
+    panel.addEventListener('touchmove', (e: TouchEvent) => e.stopPropagation(), { passive: true });
+
     root.appendChild(panel);
     root.appendChild(launcher);
     root.appendChild(launcherBubble);
@@ -303,9 +309,34 @@ export class ChatWidget {
     (this.opts.mountTo ?? document.body).appendChild(host);
   }
 
-  /** Minimal manual focus trap (security-review finding, 2026-10-23: Tab could escape the panel
-   * into the host page behind it while the dialog was open) — wraps Tab/Shift+Tab at the panel's
-   * first/last focusable elements back around instead of letting focus leave. */
+  /** Live Offline / Back online banner (Figma D2 & D3). */
+  private wireNetworkStatus() {
+    let onlineHideTimer: ReturnType<typeof setTimeout> | undefined;
+    const showOffline = () => {
+      if (onlineHideTimer) clearTimeout(onlineHideTimer);
+      this.networkBannerEl.className = 'lc-network-banner lc-network-offline';
+      this.networkBannerEl.innerHTML = `${ICON.wifiOff}<span>You're offline. We'll reconnect once your connection is back.</span>`;
+      this.networkBannerEl.style.display = 'flex';
+    };
+    const showOnline = () => {
+      if (this.networkBannerEl.style.display === 'none') return;
+      this.networkBannerEl.className = 'lc-network-banner lc-network-online';
+      this.networkBannerEl.innerHTML = `${ICON.check}<span>Back online</span>`;
+      this.networkBannerEl.style.display = 'flex';
+      onlineHideTimer = setTimeout(() => {
+        this.networkBannerEl.style.display = 'none';
+      }, 3000);
+    };
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) showOffline();
+    window.addEventListener('offline', showOffline);
+    window.addEventListener('online', showOnline);
+    this.cleanupFns.push(() => {
+      if (onlineHideTimer) clearTimeout(onlineHideTimer);
+      window.removeEventListener('offline', showOffline);
+      window.removeEventListener('online', showOnline);
+    });
+  }
+
   private trapFocus(e: KeyboardEvent) {
     const focusable = Array.from(
       this.panelEl.querySelectorAll<HTMLElement>('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'),
@@ -323,24 +354,11 @@ export class ChatWidget {
     }
   }
 
-  /** Opens the panel from outside — for a host page that passed `hideLauncher: true` and wants to
-   * trigger this widget from its own existing chat-entry-point UI instead of this widget's launcher. */
-  /** `launchToken` (2026-11-02, UAT SDK — see externalLaunch.service.ts): Finfinity's OWN app's
-   * frontend gets this from its own backend's call to POST /api/external/sessions, then passes it
-   * straight here when opening the widget — pre-filling product/mobile/email so the customer isn't
-   * asked for what that app already knows. Only read if this is the very first start() this
-   * instance makes (no stored sessionToken yet); ignored on every later open() call in the same
-   * page session, same as identityToken/STORAGE_KEY never resetting mid-session. */
   open(launchToken?: string): void {
     if (launchToken) this.launchToken = launchToken;
     this.toggle(true);
   }
 
-  /** Types `text` into `el` one character at a time, like the bubble is being written live, with a
-   * blinking cursor span that's removed once typing finishes. Runs once, right after mount — not
-   * re-triggered by later open()/close() toggles, since the bubble itself is hidden (not destroyed)
-   * while the panel is open, so the fully-typed text is still there underneath when it reappears.
-   * Kicks off the 30s-on/30s-off visibility cycle (bubbleEl) once typing is done. */
   private typeBubbleText(bubbleEl: HTMLElement, el: HTMLElement, text: string) {
     const cursor = document.createElement('span');
     cursor.className = 'lc-launcher-bubble-cursor';
@@ -366,10 +384,6 @@ export class ChatWidget {
     window.setTimeout(tick, 500);
   }
 
-  /** Direct request: "the bubble should vanish after 30 seconds and should reappear after 30
-   * seconds" — a plain repeating on/off cycle via the .lc-launcher-bubble-faded class (the
-   * panel-open override in style.css always wins regardless of where this cycle currently is, so
-   * the two never fight each other). */
   private startBubbleCycle(bubbleEl: HTMLElement) {
     let faded = false;
     const intervalId = window.setInterval(() => {
@@ -383,15 +397,6 @@ export class ChatWidget {
     const open = force ?? !this.panelEl.classList.contains('lc-open');
     this.panelEl.classList.toggle('lc-open', open);
     this.launcherEl.classList.toggle('lc-launcher-open', open);
-    // Body-scroll-lock (security-review finding, 2026-10-23) — the panel is a full-screen overlay
-    // (z-index: 999999; inset: 0), but the host page behind it could still scroll while it was open.
-    // Bug fixed 2026-12-01 (direct request: docked as a small popup, "when the bot opens the rest
-    // of the screen stops moving cant scroll") — locking the background only makes sense when the
-    // panel genuinely covers the whole screen. Once a host sets --lc-panel-max-width (the popup
-    // mode), the panel no longer blocks the page underneath it, so locking scroll there just breaks
-    // normal page use for no reason. Read back the panel's own computed max-width to tell the two
-    // cases apart at runtime, rather than needing a separate opt-in flag a host would have to
-    // remember to set alongside the sizing variables.
     const isFullScreen = getComputedStyle(this.panelEl).maxWidth === 'none';
     document.body.style.overflow = open && isFullScreen ? 'hidden' : '';
     if (open) {
@@ -401,13 +406,44 @@ export class ChatWidget {
     if (open && !this.started) {
       this.started = true;
       void this.start();
+    } else if (open) {
+      void this.resync();
     }
   }
 
-  /** Tears down this widget instance — removes its DOM (including the shadow root) and clears any
-   * intervals it registered, so a host page that re-inits (e.g. an SPA route change, or a second
-   * copy of the embed script running by accident) doesn't end up with two overlapping instances or
-   * an orphaned timer still ticking in the background (security-review finding, 2026-10-23). */
+  private async resync(): Promise<void> {
+    const gen = ++this.requestGen;
+    try {
+      const resp = this.sessionToken
+        ? await this.api.send({ sessionToken: this.sessionToken })
+        : await this.api.send({ identityToken: safeGetItem(IDENTITY_STORAGE_KEY) ?? undefined, launchToken: this.launchToken ?? undefined });
+      if (gen !== this.requestGen) return;
+      if (resp.sessionToken === this.sessionToken && resp.stepId === this.lastStepId) return;
+      this.sessionToken = resp.sessionToken;
+      safeSetItem(STORAGE_KEY, resp.sessionToken);
+      this.chatLogEl.innerHTML = '';
+      this.clearComposer();
+      this.panelEl.classList.remove('lc-welcome-mode');
+      this.resultCardShown = false;
+      this.resultCollapsed = false;
+      this.lastResult = null;
+      await this.renderTurn(resp);
+    } catch (err) {
+      if (gen !== this.requestGen) return;
+      if (err instanceof SessionExpiredError) {
+        safeRemoveItem(STORAGE_KEY);
+        this.sessionToken = null;
+        this.chatLogEl.innerHTML = '';
+        this.clearComposer();
+        this.panelEl.classList.remove('lc-welcome-mode');
+        this.resultCardShown = false;
+        this.resultCollapsed = false;
+        this.lastResult = null;
+        return this.start();
+      }
+    }
+  }
+
   destroy(): void {
     document.body.style.overflow = '';
     for (const cleanup of this.cleanupFns) cleanup();
@@ -422,7 +458,7 @@ export class ChatWidget {
       const resp = this.sessionToken
         ? await this.api.send({ sessionToken: this.sessionToken })
         : await this.api.send({ identityToken: safeGetItem(IDENTITY_STORAGE_KEY) ?? undefined, launchToken: this.launchToken ?? undefined });
-      if (gen !== this.requestGen) return; // a newer request (e.g. Start over) began while this one was in flight
+      if (gen !== this.requestGen) return;
       this.startRetryCount = 0;
       this.sessionToken = resp.sessionToken;
       safeSetItem(STORAGE_KEY, resp.sessionToken);
@@ -430,8 +466,6 @@ export class ChatWidget {
     } catch (err) {
       if (gen !== this.requestGen) return;
       if (err instanceof SessionExpiredError) {
-        // Capped (security-review finding, 2026-10-23) — a permanently-invalid stored identity
-        // token could otherwise make this recurse forever, each attempt failing the same way.
         if (this.startRetryCount >= 1) {
           this.renderFatalError('This session could not be restored. Please refresh the page and try again.');
           return;
@@ -453,17 +487,18 @@ export class ChatWidget {
 
   private scrollToResultTop() {
     requestAnimationFrame(() => {
-      this.resultContainerEl.scrollIntoView({ block: 'start', behavior: 'auto' });
+      const target = (this.chatLogEl.lastElementChild as HTMLElement | null) ?? this.resultContainerEl;
+      target.scrollIntoView({ block: 'start', behavior: 'auto' });
     });
   }
 
-  /** Same avatar as the launcher button (see buildDom) — shown next to every bot message instead of
-   * the generic bot-icon SVG, so the chat log reads as the same "person" the customer clicked on. */
   private get botAvatarHtml(): string {
     return `<img class="lc-avatar-img" src="${this.opts.apiBaseUrl}/assets/widget/launcher-avatar.png" alt="" />`;
   }
 
   private appendUserBubble(text: string) {
+    // Exit centered welcome hero if still shown
+    this.exitWelcomeMode();
     const row = document.createElement('div');
     row.className = 'lc-row lc-user';
     row.innerHTML = `<div class="lc-bubble"></div>`;
@@ -472,42 +507,81 @@ export class ChatWidget {
     this.scrollDown();
   }
 
+  /** Option B bot message (Figma v3): no dark box — current message shows 22px avatar + "Finfinity"
+   * mint sender row above 17px crisp white text; earlier bot messages drop to muted 14px text. */
   private async appendBotBubble(html: string, hint?: string | null) {
+    this.exitWelcomeMode();
     const typingRow = document.createElement('div');
-    typingRow.className = 'lc-row lc-bot';
-    typingRow.innerHTML = `<div class="lc-avatar">${this.botAvatarHtml}</div><div class="lc-typing"><span></span><span></span><span></span></div>`;
+    typingRow.className = 'lc-row lc-bot lc-typing-row';
+    typingRow.innerHTML = `<div class="lc-typing-wrap"><div class="lc-avatar">${this.botAvatarHtml}</div><div class="lc-typing"><span></span><span></span><span></span></div></div>`;
     this.chatLogEl.appendChild(typingRow);
     this.scrollDown();
-    await sleep(500);
+    await sleep(420);
     typingRow.remove();
 
     const row = document.createElement('div');
     row.className = 'lc-row lc-bot';
-    row.innerHTML = `<div class="lc-avatar">${this.botAvatarHtml}</div><div class="lc-bubble-wrap"><div class="lc-bubble">${html}</div>${
-      hint ? `<div class="lc-hint">${hint}</div>` : ''
-    }</div>`;
+    row.innerHTML = `
+      <div class="lc-avatar">${this.botAvatarHtml}</div>
+      <div class="lc-bubble-wrap">
+        <div class="lc-bubble">${html}</div>
+        ${hint ? `<div class="lc-hint">${ICON.info}<span>${hint}</span></div>` : ''}
+      </div>`;
     this.chatLogEl.appendChild(row);
     this.scrollDown();
   }
 
   private async appendLoadingThenBot(label: string, html: string, hint?: string | null) {
+    this.exitWelcomeMode();
     const row = document.createElement('div');
-    row.className = 'lc-row lc-bot';
-    row.innerHTML = `<div class="lc-avatar">${this.botAvatarHtml}</div><div class="lc-loading-row"><div class="lc-spinner"></div><span></span></div>`;
+    row.className = 'lc-row lc-bot lc-loading-bot';
+    row.innerHTML = `<div class="lc-loading-row"><div class="lc-avatar">${this.botAvatarHtml}</div><div class="lc-spinner"></div><span></span></div>`;
     row.querySelector('span')!.textContent = label;
     this.chatLogEl.appendChild(row);
     this.scrollDown();
-    await sleep(900);
+    await sleep(800);
     row.remove();
     await this.appendBotBubble(html, hint);
   }
 
+  /** Centered v3 Welcome Hero (Figma A2) — shown on the initial 'intent' step before any chat turns. */
+  private renderWelcomeHero() {
+    this.panelEl.classList.add('lc-welcome-mode');
+    this.chatLogEl.innerHTML = `
+      <div class="lc-welcome-hero">
+        <div class="lc-welcome-avatar">${this.botAvatarHtml}</div>
+        <div class="lc-welcome-eyebrow">FINFINITY LOAN ASSISTANT</div>
+        <h2 class="lc-welcome-title">How can I help you with your loan today?</h2>
+        <p class="lc-welcome-sub">Eligibility across 24 lenders in ~2 minutes.<br>No impact on your credit score.</p>
+      </div>
+    `;
+  }
+
+  private exitWelcomeMode() {
+    if (!this.panelEl.classList.contains('lc-welcome-mode')) return;
+    this.panelEl.classList.remove('lc-welcome-mode');
+    this.chatLogEl.querySelector('.lc-welcome-hero')?.remove();
+  }
+
   private updateProgress(resp: ChatTurnResponse) {
     const pct = Math.min(100, Math.max(0, Math.round((resp.progress.stepNumber / Math.max(resp.progress.totalSteps, 1)) * 100)));
-    this.progressFillEl.style.width = `${pct}%`;
-    this.progressFillEl.parentElement?.classList.toggle('lc-progress-partial', pct > 0 && pct < 100);
-    // Matches Figma header layout: section label ("Getting started") on the left in mint,
-    // step counter ("Step 1 of 2") on the right in soft gray.
+    this.progressFillEl.style.width = `${resp.done ? 100 : pct}%`;
+
+    if (resp.done && resp.result) {
+      const r = resp.result as EligibilityResultPayload;
+      this.progressStepEl.textContent = 'Complete';
+      if (r.selectedLenderName) {
+        this.progressPctEl.textContent = 'Offer locked';
+      } else if (r.product === 'Business Loan' || r.product === 'Loan Against Securities') {
+        this.progressPctEl.textContent = 'Application received';
+      } else if (r.eligible && r.offers?.length) {
+        this.progressPctEl.textContent = `${r.offers.length} offer${r.offers.length === 1 ? '' : 's'} found`;
+      } else {
+        this.progressPctEl.textContent = 'Check complete';
+      }
+      return;
+    }
+
     this.progressStepEl.textContent = resp.progress.label;
     this.progressPctEl.textContent = `Step ${resp.progress.stepNumber} of ${resp.progress.totalSteps}`;
   }
@@ -517,62 +591,80 @@ export class ChatWidget {
   }
 
   private async renderTurn(resp: ChatTurnResponse) {
+    this.lastStepId = resp.stepId;
     this.updateProgress(resp);
 
-    // Present once mobile+OTP is freshly verified — stored so a future brand-new session (a
-    // normal restart, or just reopening the widget) can skip asking for both again, as long as
-    // it's still within the remembered window. Safe to re-store the same value repeatedly.
     if (resp.identityToken) safeSetItem(IDENTITY_STORAGE_KEY, resp.identityToken);
 
     if (resp.errorText) {
-      // The submission was rejected — discard any deferred bubble for it (a wrong OTP never gets
-      // one), rather than showing it now next to the error.
       this.pendingUserBubbleText = null;
-      // Re-render the same question's input with an inline error — no new bot bubble, to avoid
-      // repeating the same question verbatim on every mistaken attempt.
       this.renderComposer(resp);
-      const err = document.createElement('div');
-      err.className = 'lc-error-text';
-      err.textContent = resp.errorText;
-      this.composerEl.prepend(err);
 
-      // A "none"-type step (an automatic background check, not a question) normally has no
-      // composer at all — if THAT failed (e.g. a bank API timing out), the customer needs an
-      // explicit way to try again rather than being stuck looking at an empty box. errorAction
-      // 'restart' means retrying this exact step can only ever fail the same way again (a genuine
-      // dead end) — a button that leads somewhere beats one that just repeats the same failure.
       if (resp.input.type === 'none') {
+        const banner = document.createElement('div');
+        banner.className = 'lc-alert-banner';
+        banner.innerHTML = `${ICON.alertCircle}<span></span>`;
+        banner.querySelector('span')!.textContent = resp.errorText;
+        this.composerEl.appendChild(banner);
+
         const actionBtn = document.createElement('button');
-        actionBtn.className = 'lc-ghost-btn';
+        actionBtn.type = 'button';
+        actionBtn.className = 'lc-primary-btn';
         if (resp.errorAction === 'restart') {
-          actionBtn.textContent = 'Restart chat';
+          actionBtn.innerHTML = `<span>Restart chat</span><span class="lc-cta-icon">${ICON.arrowUpRightCircle}</span>`;
           actionBtn.onclick = () => this.restart();
         } else {
-          actionBtn.textContent = 'Try again';
+          actionBtn.innerHTML = `<span>Try again</span><span class="lc-cta-icon">${ICON.arrowUpRightCircle}</span>`;
           actionBtn.onclick = () => void this.sendAndRender(resp.stepId, undefined);
         }
         this.composerEl.appendChild(actionBtn);
+      } else {
+        const err = document.createElement('div');
+        err.className = 'lc-error-text';
+        err.innerHTML = `${ICON.alertCircle}<span></span>`;
+        err.querySelector('span')!.textContent = resp.errorText;
+
+        const otpBoxes = this.composerEl.querySelector<HTMLElement>('.lc-otp-boxes');
+        const chatbar = this.composerEl.querySelector<HTMLElement>('.lc-chatbar');
+        if (otpBoxes) {
+          otpBoxes.classList.add('lc-otp-error');
+          otpBoxes.insertAdjacentElement('afterend', err);
+        } else if (chatbar) {
+          chatbar.classList.add('lc-chatbar-error');
+          chatbar.insertAdjacentElement('afterend', err);
+        } else {
+          this.composerEl.appendChild(err);
+        }
       }
 
       this.scrollDown();
       return;
     }
 
-    // Accepted — show the deferred bubble now (right before whatever the bot says next), since we
-    // now know it was the answer that actually worked.
     if (this.pendingUserBubbleText) {
       this.appendUserBubble(this.pendingUserBubbleText);
       this.pendingUserBubbleText = null;
     }
 
+    // Centered Welcome screen (Figma A2) for fresh initial 'intent' step
+    const isFreshWelcome =
+      resp.stepId === 'intent' &&
+      resp.input.type === 'choice' &&
+      !resp.done &&
+      this.chatLogEl.children.length === 0;
+
+    if (isFreshWelcome) {
+      this.renderWelcomeHero();
+      this.renderComposer(resp);
+      void this.profilePanel.refresh();
+      return;
+    }
+
+    if (resp.recapMessage) {
+      await this.appendBotBubble(resp.recapMessage);
+    }
+
     if (resp.botMessage) {
-      // A result-type terminal step is always flagged loading server-side (checked via resp.done,
-      // not stepId === 'result', since Personal/Gold/Business loan each have their own terminal
-      // step id — plResult/glResult/blResult, not literally 'result' — but all of them set done:true
-      // the same way the original 'result' step does), but by the time it gets here the real wait
-      // already happened (the skeleton card covered it) — layering on this decorative 900ms-minimum
-      // spinner too would just add a second, pointless loading moment right after the first one,
-      // which is exactly the "loader still showed after the skeleton" complaint.
       if (resp.loading && !resp.done) {
         await this.appendLoadingThenBot(LOADING_LABEL[resp.stepId] ?? 'One moment…', resp.botMessage, resp.hint);
       } else {
@@ -581,13 +673,6 @@ export class ChatWidget {
     }
 
     if (resp.done) {
-      // The result card is built once; a later message sent from the persistent chat bar below it
-      // (a follow-up question, small talk, etc.) comes back with done:true too, but we just show
-      // the reply above and leave the card + chat bar exactly as they are — never rebuild them.
-      // Checked by resp.result being present (not by stepId === 'result') because Personal/Gold/
-      // Business loan each have their own terminal step id (plResult/glResult/blResult) — the
-      // server only ever populates `result` for an actual result-type step regardless of its id
-      // (see routes/chat.ts's render()), so this check alone is the right generic signal.
       const isFirstResultRender = resp.done && Boolean(resp.result) && !this.resultCardShown;
       if (isFirstResultRender) {
         this.clearComposer();
@@ -602,9 +687,6 @@ export class ChatWidget {
         this.statusActionsShown = true;
       }
       void this.profilePanel.refresh();
-      // The card's own header (the headline eligibility figure) is what matters on first render —
-      // scrollDown() would instead land on its last section (the RM contact block), since the
-      // card itself is often taller than the visible chat body.
       if (isFirstResultRender) {
         this.scrollToResultTop();
       } else {
@@ -617,12 +699,6 @@ export class ChatWidget {
     this.scrollDown();
 
     if (resp.input.type === 'none') {
-      // Auto-continue past a step that has no user input (apiFetch/message) — see server
-      // architecture notes. Skip refreshing the profile panel here: this step has nothing for the
-      // customer to look at yet, and the not-found branch alone can chain several of these in a
-      // row (panFetch/panDuplicateCheck/emailDuplicateCheck/bureauFetch/...) — refreshing once
-      // below, when we actually land on something interactive, covers everything they collected
-      // along the way in a single request instead of one per hop.
       await sleep(300);
       void this.sendAndRender(resp.stepId, undefined);
     } else {
@@ -630,12 +706,21 @@ export class ChatWidget {
     }
   }
 
-  /** (Re)renders the result card into its own container — kept separate from the sticky chat bar
-   * appended after it, so a profile-panel edit can refresh just the numbers without disturbing it. */
   private renderResultInto(result: unknown) {
-    this.resultContainerEl.innerHTML = renderResultCard(result as any, this.opts.apiBaseUrl);
+    this.lastResult = result as EligibilityResultPayload;
+    this.resultContainerEl.innerHTML = renderResultCard(this.lastResult, this.opts.apiBaseUrl);
     const restartBtn = this.resultContainerEl.querySelector<HTMLButtonElement>('#lc-btn-restart');
     if (restartBtn) restartBtn.onclick = () => this.restart();
+    const expertLink = this.resultContainerEl.querySelector<HTMLButtonElement>('#lc-expert-link');
+    if (expertLink) {
+      expertLink.onclick = () => {
+        const rmEl = this.resultContainerEl.querySelector<HTMLElement>('#lc-rm-card');
+        if (!rmEl) return;
+        rmEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        rmEl.classList.add('lc-rm-highlight');
+        window.setTimeout(() => rmEl.classList.remove('lc-rm-highlight'), 1400);
+      };
+    }
     this.wireResultMinimize();
     this.wireLenderToggles();
     this.wireGoldSubmitCard();
@@ -643,18 +728,12 @@ export class ChatWidget {
     this.renderPanOffer();
   }
 
-  /** "Select this offer" buttons on HL/LAP's lender-detail breakdown and Personal Loan's lender
-   * cards (see resultCard.ts) — calls the real setbrefinanceroffertenure (2026-10-15, see
-   * routes/chat.ts's select-offer endpoint). Personal Loan's real lead now already exists by this
-   * point (created automatically the moment eligibility is shown — see personalLoan.ts's
-   * plCreateLead step, 2026-10-16), so its RM card is already real here; this click only records
-   * the chosen tenure, same as HL/LAP. */
   private wireSelectOfferButtons() {
     this.resultContainerEl.querySelectorAll<HTMLButtonElement>('[data-select-offer]').forEach((btn) => {
       const lenderName = btn.dataset.selectOffer!;
       const plCard = btn.closest<HTMLElement>('[data-pl-lender-card]');
       btn.onclick = async (e) => {
-        e.stopPropagation(); // don't also trigger the parent lender-row's expand/collapse toggle
+        e.stopPropagation();
         const slot = btn.closest<HTMLElement>('[data-select-offer-slot]');
         btn.disabled = true;
         btn.textContent = 'Selecting…';
@@ -667,37 +746,25 @@ export class ChatWidget {
         }
         if (!slot) return;
         if (result.ok) {
-          // Bug fixed 2026-11-02 ("edit still appears to work right after selecting an offer"):
-          // select-offer locks the backend immediately (applicationSubmitted), but the sidebar's
-          // Edit buttons were left in their stale pre-selection state until the next full reload —
-          // refresh it now so they visibly disable too, not just reject the save server-side.
           void this.profilePanel.refresh();
+          this.progressPctEl.textContent = 'Offer locked';
+          const rmName = this.resultContainerEl.querySelector('#lc-rm-card .lc-rm-name')?.textContent?.split('·')[0]?.trim();
+          const matchedOffer = this.lastResult?.offers?.find((o) => o.name === lenderName);
+          const highestEl =
+            this.resultContainerEl.querySelector<HTMLElement>('#lc-pl-highest-eligibility') ??
+            this.resultContainerEl.querySelector<HTMLElement>('#lc-highest-eligibility');
+          const expertLink = this.resultContainerEl.querySelector<HTMLElement>('#lc-expert-link');
+          if (highestEl) highestEl.style.display = 'none';
+          if (expertLink) expertLink.style.display = 'none';
+
           if (plCard) {
-            // Once one offer is picked (Personal Loan, Home Loan, or LAP), the others no longer
-            // matter — hide every other lender card, the summary header & label above them, and
-            // replace this card cleanly with the thank-you card.
-            const rmName = this.resultContainerEl.querySelector('#lc-rm-card .lc-rm-name')?.textContent?.split('·')[0]?.trim();
-            const highestEl =
-              this.resultContainerEl.querySelector<HTMLElement>('#lc-pl-highest-eligibility') ??
-              this.resultContainerEl.querySelector<HTMLElement>('#lc-highest-eligibility');
-            const lenderListLabel = this.resultContainerEl.querySelector<HTMLElement>('#lc-eligibility-by-lender-label');
-            if (highestEl) highestEl.style.display = 'none';
-            if (lenderListLabel) lenderListLabel.style.display = 'none';
             plCard.parentElement?.querySelectorAll<HTMLElement>('[data-pl-lender-card]').forEach((card) => {
               if (card !== plCard) card.style.display = 'none';
             });
-            plCard.outerHTML = lenderThankYouHtml(lenderName, this.opts.apiBaseUrl, rmName);
+            plCard.outerHTML = lenderThankYouHtml(lenderName, this.opts.apiBaseUrl, rmName, matchedOffer);
           } else {
-            // Home Loan/LAP: same "nothing else matters once one's picked" treatment as Personal
-            // Loan — hide the "highest eligibility" summary and its label, and collapse the whole
-            // accordion of lender rows down to a single thank-you card in its place.
-            const rmName = this.resultContainerEl.querySelector('#lc-rm-card .lc-rm-name')?.textContent?.split('·')[0]?.trim();
-            const highestEligibility = this.resultContainerEl.querySelector<HTMLElement>('#lc-highest-eligibility');
-            const lenderListLabel = this.resultContainerEl.querySelector<HTMLElement>('#lc-eligibility-by-lender-label');
             const lenderList = this.resultContainerEl.querySelector<HTMLElement>('#lc-lender-list');
-            if (highestEligibility) highestEligibility.style.display = 'none';
-            if (lenderListLabel) lenderListLabel.style.display = 'none';
-            if (lenderList) lenderList.innerHTML = lenderThankYouHtml(lenderName, this.opts.apiBaseUrl, rmName);
+            if (lenderList) lenderList.innerHTML = lenderThankYouHtml(lenderName, this.opts.apiBaseUrl, rmName, matchedOffer);
           }
         } else {
           slot.innerHTML = `<div class="lc-gold-submit-confirmed">Couldn't select this offer right now — please try again shortly.</div>`;
@@ -706,10 +773,6 @@ export class ChatWidget {
     });
   }
 
-  /** Gold loan's "submit to lender" card (see resultCard.ts's goldSubmitCardHtml) — now calls the
-   * real backend (2026-10-15, see services/goldLoan.service.ts's muthootleadgeneration), which can
-   * fail (e.g. the customer already has an active Muthoot application) instead of always
-   * succeeding like the old client-side-only version did. */
   private wireGoldSubmitCard() {
     const card = this.resultContainerEl.querySelector<HTMLButtonElement>('#lc-gold-submit-card');
     if (!card) return;
@@ -727,30 +790,22 @@ export class ChatWidget {
         return;
       }
       if (!slot) return;
-      // Swap the placeholder RM (glResult's own pickRm — Gold Loan defers real lead creation until
-      // this exact click) for the real one as soon as we have it — a real lead, and therefore a
-      // real RM, can exist even when the Muthoot-specific step itself reports a failure or "already
-      // exists" (2026-10-21 bug fix: this used to only run inside the result.ok branch, so a
-      // perfectly real RM returned alongside a non-ok result — e.g. "You already have an active
-      // Muthoot application" — was silently discarded and the fake placeholder RM kept showing).
       if (result.rm) {
         const rmCard = this.resultContainerEl.querySelector<HTMLElement>('#lc-rm-card');
-        const leadIdMatch = rmCard?.textContent?.match(/Lead ID:\s*(\S+)/);
+        const leadIdMatch = rmCard?.textContent?.match(/Lead\s+(\S+)/);
         if (rmCard) rmCard.outerHTML = rmCardHtml(result.rm, result.leadId ?? leadIdMatch?.[1]);
       }
       if (result.ok) {
-        slot.innerHTML = `<div class="lc-gold-submit-confirmed">${ICON.check} Your application has been submitted to <strong>${lender}</strong> for ${amountText}.</div>`;
+        this.progressPctEl.textContent = 'Offer locked';
+        slot.innerHTML = `<div class="lc-gold-submit-confirmed">${ICON.check}<span>Your application has been submitted to <strong>${lender}</strong> for ${amountText}.</span></div>`;
       } else {
         slot.innerHTML = `<div class="lc-gold-submit-confirmed">${result.message ?? "Couldn't submit this application right now — please try again shortly."}</div>`;
       }
     };
   }
 
-  /** Each lender row is a click-to-expand accordion showing the same numbers in fuller detail
-   * (total payable, total interest) — built once per render since renderResultCard regenerates
-   * fresh row/detail pairs every time. */
   private wireLenderToggles() {
-    this.resultContainerEl.querySelectorAll<HTMLButtonElement>('[data-lender-toggle]').forEach((row) => {
+    this.resultContainerEl.querySelectorAll<HTMLElement>('[data-lender-toggle]').forEach((row) => {
       const idx = row.dataset.lenderToggle;
       const detail = this.resultContainerEl.querySelector<HTMLElement>(`#lc-lender-detail-${idx}`);
       if (!detail) return;
@@ -762,9 +817,6 @@ export class ChatWidget {
     });
   }
 
-  /** Called when a profile-panel edit changes something — posts a bot bubble confirming what
-   * changed (and, if eligibility got recomputed, a second one saying so) before refreshing the
-   * result card's numbers in place, preserving whether it was minimized. */
   private async applyUpdatedResult(result?: unknown, messages: string[] = []) {
     for (const message of messages) {
       await this.appendBotBubble(message);
@@ -774,17 +826,14 @@ export class ChatWidget {
     this.renderResultInto(result);
   }
 
-  /** Rebuilding the result card (renderResultInto) wipes the empty #lc-pan-offer container it
-   * leaves behind — this repopulates it from whatever state we're in (not offered / pending /
-   * already answered), so the offer survives a profile-panel edit's card refresh. */
   private renderPanOffer() {
     const container = this.resultContainerEl.querySelector<HTMLElement>('#lc-pan-offer');
     if (!container) return;
 
     if (this.panOfferResolved) {
-      container.innerHTML = `<div class="lc-hint" style="margin-top:10px">${
-        this.panOfferResolved === 'shared' ? "Thanks — an RM will reach out shortly." : 'You can always start a new check to share it later.'
-      }</div>`;
+      container.innerHTML = `<div class="lc-helper-info" style="margin-top:8px">${ICON.info}<span>${
+        this.panOfferResolved === 'shared' ? 'Thanks — an RM will reach out shortly.' : 'You can always start a new check to share it later.'
+      }</span></div>`;
       return;
     }
     if (!this.panOfferOffered) {
@@ -792,7 +841,7 @@ export class ChatWidget {
       return;
     }
 
-    container.innerHTML = `<div class="lc-field-label" style="margin-top:12px">Want an RM to follow up directly?</div><div class="lc-choice-row lc-choice-column"></div>`;
+    container.innerHTML = `<div class="lc-field-label" style="margin-top:10px">Want an RM to follow up directly?</div><div class="lc-choice-row lc-choice-column"></div>`;
     const row = container.querySelector<HTMLElement>('.lc-choice-row')!;
     const yesBtn = this.createChoiceButton(this.panOfferNeedsMobile ? 'Yes, share details' : 'Yes, share PAN');
     yesBtn.id = 'lc-pan-offer-yes';
@@ -809,11 +858,11 @@ export class ChatWidget {
     container.innerHTML = `
       ${
         this.panOfferNeedsMobile
-          ? `<div class="lc-field-label" style="margin-top:14px">Your mobile number</div>
+          ? `<div class="lc-field-label" style="margin-top:12px">Your mobile number</div>
              <input class="lc-input" id="lc-pan-offer-mobile" type="text" placeholder="10-digit mobile number" maxlength="10" style="margin-bottom:8px">`
           : ''
       }
-      <div class="lc-field-label" style="margin-top:14px">Your PAN</div>
+      <div class="lc-field-label" style="margin-top:12px">Your PAN</div>
       <div class="lc-chatbar">
         <input class="lc-chatbar-input" type="text" placeholder="ABCDE1234F" maxlength="10">
         <button class="lc-chatbar-send" aria-label="Send">${ICON.send}</button>
@@ -864,22 +913,28 @@ export class ChatWidget {
     const input = resp.input;
     switch (input.type) {
       case 'mobile':
-        // Deliberately plain type="text" with no inputMode — a "tel"/numeric-mode field pops the
-        // phone dial-pad keyboard on mobile, which has no letters at all. The customer never needs
-        // letters here, but a full text keyboard still lets them see what they've typed normally
-        // (dial-pad-only UIs render digits oddly on some devices) — only OTP entry keeps the
-        // numeric keypad (2026-10-16 direct instruction).
-        this.renderChatBar(resp.stepId, { type: 'text', maxLength: 10, placeholder: 'Type your 10-digit mobile number…' });
+        this.renderChatBar(resp.stepId, {
+          type: 'text',
+          maxLength: 10,
+          placeholder: '10-digit mobile number…',
+          isReady: (v) => v.replace(/\D/g, '').length === 10,
+        });
         break;
       case 'pan':
-        this.renderChatBar(resp.stepId, { type: 'text', maxLength: 10, placeholder: 'Type your PAN, e.g. ABCDE1234F…', uppercase: true });
+        this.renderChatBar(resp.stepId, {
+          type: 'text',
+          maxLength: 10,
+          placeholder: 'Type your PAN, e.g. ABCDE1234F…',
+          uppercase: true,
+          isReady: (v) => v.trim().length === 10,
+        });
         break;
       case 'number':
-        // Deliberately type="text" with no inputMode — a native number input blocks typing words
-        // like "no"/"none"/"85k" (the server's parseAmount understands those), and a numeric/decimal
-        // inputMode pops a number-only keypad on mobile. Full text keyboard for every one of these,
-        // same as every other non-OTP field (2026-10-16 direct instruction).
-        this.renderChatBar(resp.stepId, { type: 'text', placeholder: input.placeholder ? `Type ${input.placeholder}…` : 'Type your answer…' });
+        this.renderChatBar(resp.stepId, {
+          type: 'text',
+          placeholder: input.placeholder ? `Type ${input.placeholder}…` : 'Type your answer…',
+          quickChips: resp.stepId === 'income' || resp.stepId === 'plIncome' ? INCOME_QUICK_CHIPS : undefined,
+        });
         break;
       case 'text':
         this.renderChatBar(resp.stepId, {
@@ -898,10 +953,6 @@ export class ChatWidget {
         this.renderTypeaheadComposer(resp.stepId, input.searchKey, input.placeholder);
         break;
       case 'date':
-        // Deliberately NOT a native <input type="date"> — that renders in whatever format the
-        // browser/OS locale dictates (mm/dd/yyyy, dd-mm-yyyy, etc.), which no amount of HTML/CSS
-        // can override. Three explicit dropdowns guarantee DD/MM/YYYY everywhere regardless of
-        // locale (2026-10-17 instruction).
         this.renderDateComposer(resp.stepId, input.max);
         break;
       case 'none':
@@ -909,13 +960,33 @@ export class ChatWidget {
     }
   }
 
-  /** A single persistent chat-input bar (pill text field + inline round send button) — used for
-   * every free-text step (mobile, PAN, number, text) so typing feels like a normal chat rather
-   * than filling out a labeled form field. */
   private renderChatBar(
     stepId: string,
-    opts: { type: string; placeholder?: string; maxLength?: number; inputMode?: string; uppercase?: boolean; max?: string },
+    opts: {
+      type: string;
+      placeholder?: string;
+      maxLength?: number;
+      inputMode?: string;
+      uppercase?: boolean;
+      max?: string;
+      isReady?: (value: string) => boolean;
+      quickChips?: Array<{ label: string; value: string }>;
+    },
   ) {
+    if (opts.quickChips?.length) {
+      const chipsRow = document.createElement('div');
+      chipsRow.className = 'lc-quick-chips';
+      for (const chip of opts.quickChips) {
+        const chipBtn = document.createElement('button');
+        chipBtn.type = 'button';
+        chipBtn.className = 'lc-quick-chip';
+        chipBtn.textContent = chip.label;
+        chipBtn.onclick = () => this.submitUserValue(stepId, chip.value, chip.label);
+        chipsRow.appendChild(chipBtn);
+      }
+      this.composerEl.appendChild(chipsRow);
+    }
+
     const wrap = document.createElement('div');
     wrap.className = 'lc-chatbar';
 
@@ -927,23 +998,32 @@ export class ChatWidget {
     if (opts.inputMode) input.inputMode = opts.inputMode as any;
     if (opts.uppercase) input.style.textTransform = 'uppercase';
     if (opts.max) input.max = opts.max;
-    input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') submit();
-    });
-    if (opts.uppercase) {
-      input.addEventListener('input', () => {
-        input.value = input.value.toUpperCase();
-      });
-    }
 
     const btn = document.createElement('button');
+    btn.type = 'button';
     btn.className = 'lc-chatbar-send';
     btn.setAttribute('aria-label', 'Send');
     btn.innerHTML = ICON.send;
+
+    const checkReady = () => {
+      const ready = opts.isReady ? opts.isReady(input.value) : input.value.trim().length > 0;
+      btn.classList.toggle('lc-chatbar-send-inactive', !ready);
+    };
+    checkReady();
+
     const submit = () => {
       if (!input.value.trim()) return;
       this.submitUserValue(stepId, input.value, input.value);
     };
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') submit();
+    });
+    input.addEventListener('input', () => {
+      if (opts.uppercase) input.value = input.value.toUpperCase();
+      wrap.classList.remove('lc-chatbar-error');
+      this.composerEl.querySelector('.lc-error-text')?.remove();
+      checkReady();
+    });
     btn.onclick = submit;
 
     wrap.appendChild(input);
@@ -952,98 +1032,182 @@ export class ChatWidget {
     input.focus();
   }
 
-  /** Builds a Figma-styled frosted pill choice button (mint shield-check left, label, right caret). */
-  private createChoiceButton(label: string): HTMLButtonElement {
+  private createChoiceButton(label: string, variant: 'default' | 'cta' = 'default'): HTMLButtonElement {
     const btn = document.createElement('button');
     btn.type = 'button';
+    if (variant === 'cta') {
+      btn.className = 'lc-primary-btn lc-cta-choice';
+      btn.innerHTML = `<span class="lc-choice-btn-label"></span><span class="lc-cta-icon">${ICON.arrowUpRightCircle}</span>`;
+      btn.querySelector<HTMLElement>('.lc-choice-btn-label')!.textContent = label;
+      return btn;
+    }
     btn.className = 'lc-choice-btn';
     btn.innerHTML = `<span class="lc-choice-btn-left"><span class="lc-choice-btn-icon">${ICON.shieldCheck}</span><span class="lc-choice-btn-label"></span></span><span class="lc-choice-btn-chevron">${ICON.chevronRight}</span>`;
     btn.querySelector<HTMLElement>('.lc-choice-btn-label')!.textContent = label;
     return btn;
   }
 
-  /** Basic flow: every choice question is a fixed set of buttons, no typing or fuzzy matching —
-   * clicking sends the option's exact text straight through. */
   private renderChoiceComposer(stepId: string, options: string[], layout: 'row' | 'column') {
+    // 1. Welcome screen centered pills (Figma A2)
+    if (stepId === 'intent' && this.panelEl.classList.contains('lc-welcome-mode')) {
+      const wrap = document.createElement('div');
+      wrap.className = 'lc-welcome-options';
+      options.forEach((option, idx) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        const isPrimary = idx === 0 || option === CHECK_ELIGIBILITY;
+        btn.className = isPrimary ? 'lc-welcome-pill lc-welcome-pill-primary' : 'lc-welcome-pill';
+        btn.innerHTML = `<span class="lc-welcome-pill-icon">${welcomeIconForOption(option)}</span><span class="lc-welcome-pill-label"></span>`;
+        btn.querySelector<HTMLElement>('.lc-welcome-pill-label')!.textContent = option;
+        btn.onclick = () => this.submitUserValue(stepId, option, option);
+        wrap.appendChild(btn);
+      });
+      this.composerEl.appendChild(wrap);
+      return;
+    }
+
+    // 2. Loan product selection cards with icon + subtitle (Figma B1)
+    const isProductStep = options.length >= 2 && options.every((o) => Boolean(PRODUCT_META[o.toLowerCase()]));
+    if (isProductStep) {
+      const list = document.createElement('div');
+      list.className = 'lc-product-list';
+      for (const option of options) {
+        const meta = PRODUCT_META[option.toLowerCase()];
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = 'lc-product-card';
+        card.innerHTML = `
+          <span class="lc-product-icon">${meta.icon}</span>
+          <span class="lc-product-copy">
+            <span class="lc-product-title"></span>
+            <span class="lc-product-sub"></span>
+          </span>
+          <span class="lc-product-chevron">${ICON.chevronRight}</span>
+        `;
+        card.querySelector<HTMLElement>('.lc-product-title')!.textContent = option;
+        card.querySelector<HTMLElement>('.lc-product-sub')!.textContent = meta.subtitle;
+        card.onclick = () => this.submitUserValue(stepId, option, option);
+        list.appendChild(card);
+      }
+      this.composerEl.appendChild(list);
+      return;
+    }
+
+    // 3. Standard v3 pill choice buttons (with v3 gradient CTA for primary confirm steps)
+    const isSummaryConfirm = /summary/i.test(stepId);
     const wrap = document.createElement('div');
     wrap.className = `lc-choice-row lc-choice-${layout}`;
-    for (const option of options) {
-      const btn = this.createChoiceButton(option);
+    options.forEach((option, idx) => {
+      const useCta = isSummaryConfirm && idx === 0 && /^(looks good|confirm|check|submit|proceed|continue)/i.test(option.trim());
+      const btn = this.createChoiceButton(option, useCta ? 'cta' : 'default');
       btn.onclick = () => this.submitUserValue(stepId, option, option);
       wrap.appendChild(btn);
-    }
+    });
     this.composerEl.appendChild(wrap);
   }
 
-  /** Type-to-search against a large server-side list (e.g. the employer master) — debounced search
-   * as the customer types, a dropdown of matches to pick from, and an always-present "Others"
-   * option for anything not found. Selecting either submits immediately, same as a choice button. */
+  /** Typeahead search (Figma B3) — matched company list appears above the pill search bar with
+   * magnifying glass icons, bolded typed prefix, and first match highlighted. */
   private renderTypeaheadComposer(stepId: string, searchKey: string, placeholder?: string) {
     const wrap = document.createElement('div');
     wrap.className = 'lc-typeahead-wrap';
+
+    const list = document.createElement('div');
+    list.className = 'lc-typeahead-list';
+    list.style.display = 'none';
+
+    const bar = document.createElement('div');
+    bar.className = 'lc-chatbar';
 
     const input = document.createElement('input');
     input.className = 'lc-chatbar-input';
     input.type = 'text';
     input.placeholder = placeholder ? `${placeholder}…` : 'Type to search…';
 
-    const list = document.createElement('div');
-    list.className = 'lc-typeahead-list';
-    list.style.display = 'none';
+    const sendBtn = document.createElement('button');
+    sendBtn.type = 'button';
+    sendBtn.className = 'lc-chatbar-send';
+    sendBtn.setAttribute('aria-label', 'Select match');
+    sendBtn.innerHTML = ICON.send;
 
-    const renderList = (matches: string[]) => {
+    let currentMatches: string[] = [];
+
+    const highlightMatch = (text: string, query: string): string => {
+      const safeText = escapeHtml(text);
+      const q = query.trim();
+      if (!q) return safeText;
+      const idx = text.toLowerCase().indexOf(q.toLowerCase());
+      if (idx === -1) return safeText;
+      return `${escapeHtml(text.slice(0, idx))}<strong>${escapeHtml(text.slice(idx, idx + q.length))}</strong>${escapeHtml(text.slice(idx + q.length))}`;
+    };
+
+    const renderList = (matches: string[], query: string) => {
+      currentMatches = matches;
       list.innerHTML = '';
-      for (const match of matches) {
+      matches.forEach((match, idx) => {
         const item = document.createElement('button');
-        item.className = 'lc-typeahead-item';
-        item.textContent = match;
+        item.type = 'button';
+        item.className = idx === 0 ? 'lc-typeahead-item lc-typeahead-item-active' : 'lc-typeahead-item';
+        item.innerHTML = `<span class="lc-typeahead-icon">${ICON.search}</span><span class="lc-typeahead-label">${highlightMatch(match, query)}</span>`;
         item.onclick = () => this.submitUserValue(stepId, match, match);
         list.appendChild(item);
-      }
+      });
       const other = document.createElement('button');
+      other.type = 'button';
       other.className = 'lc-typeahead-item lc-typeahead-other';
-      other.textContent = "Others (not listed)";
+      other.innerHTML = `<span class="lc-typeahead-icon">${ICON.search}</span><span class="lc-typeahead-label">Others (not listed)</span>`;
       other.onclick = () => this.submitUserValue(stepId, 'Others', 'Others');
       list.appendChild(other);
-      list.style.display = 'block';
-      // The list growing taller doesn't move the panel's own scroll position — without this, the
-      // newly shown matches can render below the fold, looking like nothing appeared at all.
+      list.style.display = 'flex';
       this.scrollDown();
     };
+
+    const submitTop = () => {
+      if (currentMatches.length > 0) {
+        this.submitUserValue(stepId, currentMatches[0], currentMatches[0]);
+      } else if (input.value.trim().length >= 2) {
+        this.submitUserValue(stepId, 'Others', 'Others');
+      }
+    };
+
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') submitTop();
+    });
+    sendBtn.onclick = submitTop;
 
     let debounceTimer: ReturnType<typeof setTimeout> | undefined;
     input.addEventListener('input', () => {
       const query = input.value.trim();
       if (debounceTimer) clearTimeout(debounceTimer);
       if (query.length < 2) {
+        currentMatches = [];
         list.style.display = 'none';
         return;
       }
       debounceTimer = setTimeout(async () => {
         try {
           const { matches } = await this.api.typeaheadSearch(searchKey, query);
-          renderList(matches);
+          renderList(matches, query);
         } catch {
-          renderList([]); // still show the "Others" fallback even if the search itself failed
+          renderList([], query);
         }
       }, 250);
     });
 
-    wrap.appendChild(input);
+    bar.appendChild(input);
+    bar.appendChild(sendBtn);
     wrap.appendChild(list);
+    wrap.appendChild(bar);
     this.composerEl.appendChild(wrap);
     input.focus();
   }
 
-  /** The status-check branch otherwise dead-ends after reporting the lead's status — this gives a
-   * way straight back into either flow without going via "Start over" (which re-asks the intent
-   * question as a normal chat turn instead of just jumping in). */
   private renderStatusActions() {
     this.clearComposer();
     const wrap = document.createElement('div');
     wrap.className = 'lc-choice-row lc-choice-column';
 
-    const eligibilityBtn = this.createChoiceButton('Check my eligibility');
+    const eligibilityBtn = this.createChoiceButton('Check my eligibility', 'cta');
     eligibilityBtn.onclick = () => void this.restartWithIntent(CHECK_ELIGIBILITY);
 
     const statusBtn = this.createChoiceButton('Check status again');
@@ -1054,20 +1218,20 @@ export class ChatWidget {
     this.composerEl.appendChild(wrap);
   }
 
-  /** Starts a brand-new session and immediately answers the 'intent' step with the given choice,
-   * skipping straight to the next question instead of re-showing the intent prompt. */
   private async restartWithIntent(intent: string) {
-    this.requestGen++; // invalidate anything still in flight from before this restart
+    this.requestGen++;
     this.startRetryCount = 0;
     const gen = this.requestGen;
     safeRemoveItem(STORAGE_KEY);
     this.sessionToken = null;
+    this.lastResult = null;
     this.resultCardShown = false;
     this.resultCollapsed = false;
     this.panOfferOffered = false;
     this.panOfferNeedsMobile = false;
     this.panOfferResolved = null;
     this.statusActionsShown = false;
+    this.panelEl.classList.remove('lc-welcome-mode');
     this.chatLogEl.innerHTML = '';
     this.clearComposer();
     try {
@@ -1084,16 +1248,13 @@ export class ChatWidget {
     }
   }
 
-  /** Three explicit Day/Month/Year dropdowns, always in that order — guarantees a DD/MM/YYYY look
-   * regardless of browser/OS locale, which a native <input type="date"> can't promise (its display
-   * format follows the user's locale, not our markup). Day options are regenerated whenever month
-   * or year changes, so a leap-year Feb 29 only ever appears when it's real — a native select
-   * can't silently roll over an invalid date the way `new Date(y, m, 32)` would. */
+  /** Three explicit Day/Month/Year dropdowns (Figma B2) — short month names for crisp scanning
+   * while submitting ISO YYYY-MM-DD and showing DD/MM/YYYY in the user pill. */
   private renderDateComposer(stepId: string, max?: string) {
     const wrap = document.createElement('div');
     const l = document.createElement('div');
     l.className = 'lc-field-label';
-    l.textContent = 'Date (DD/MM/YYYY)';
+    l.textContent = /dob|birth/i.test(stepId) ? 'Date of birth' : 'Date (DD/MM/YYYY)';
     wrap.appendChild(l);
 
     const row = document.createElement('div');
@@ -1126,7 +1287,7 @@ export class ChatWidget {
     for (let m = 1; m <= 12; m++) {
       const opt = document.createElement('option');
       opt.value = String(m).padStart(2, '0');
-      opt.textContent = String(m).padStart(2, '0');
+      opt.textContent = SHORT_MONTHS[m - 1];
       monthSelect.appendChild(opt);
     }
     for (let y = maxYear; y >= EARLIEST_YEAR; y--) {
@@ -1150,8 +1311,6 @@ export class ChatWidget {
         opt.textContent = String(d).padStart(2, '0');
         daySelect.appendChild(opt);
       }
-      // Keep whatever day was already picked if it's still valid for the new month (e.g. switching
-      // Jan 31 -> Feb just drops back to the placeholder instead of silently becoming Feb 28).
       if (previousDay && Number(previousDay) <= total) daySelect.value = previousDay;
     };
     refreshDayOptions();
@@ -1169,8 +1328,19 @@ export class ChatWidget {
     wrap.appendChild(errorEl);
 
     const btn = document.createElement('button');
+    btn.type = 'button';
     btn.className = 'lc-primary-btn';
-    btn.textContent = 'Continue';
+    btn.disabled = true;
+    btn.innerHTML = `<span>Continue</span><span class="lc-cta-icon">${ICON.arrowUpRightCircle}</span>`;
+
+    const syncDateValid = () => {
+      btn.disabled = !(daySelect.value && monthSelect.value && yearSelect.value);
+      errorEl.style.display = 'none';
+    };
+    daySelect.addEventListener('change', syncDateValid);
+    monthSelect.addEventListener('change', syncDateValid);
+    yearSelect.addEventListener('change', syncDateValid);
+
     btn.onclick = () => {
       if (!daySelect.value || !monthSelect.value || !yearSelect.value) {
         errorEl.textContent = 'Pick a day, month, and year.';
@@ -1190,79 +1360,115 @@ export class ChatWidget {
     this.composerEl.appendChild(wrap);
   }
 
+  /** OTP Composer (Figma A4) — 6 rounded dark boxes, amber clock countdown, mint-gradient Verify CTA,
+   * and subtle mint Change number link below. */
   private renderOtpComposer(stepId: string, length: number) {
     const wrap = document.createElement('div');
-    const l = document.createElement('div');
-    l.className = 'lc-field-label';
-    l.textContent = 'One-time password';
-    wrap.appendChild(l);
 
     const boxes = document.createElement('div');
     boxes.className = 'lc-otp-boxes';
     const inputs: HTMLInputElement[] = [];
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'lc-primary-btn';
+    btn.disabled = true;
+    btn.innerHTML = `<span>Verify OTP</span><span class="lc-cta-icon">${ICON.arrowUpRightCircle}</span>`;
+
+    const tryAutoSubmit = () => {
+      const filled = inputs.every((f) => f.value.length === 1);
+      btn.disabled = !filled;
+      const isUat = this.opts.apiBaseUrl.includes('uatfinfinity');
+      if ((isUat || window.matchMedia('(max-width:768px)').matches) && filled) {
+        const code = inputs.map((f) => f.value).join('');
+        this.submitUserValue(stepId, code, '••••••', true);
+      }
+    };
+
+    const clearOtpError = () => {
+      boxes.classList.remove('lc-otp-error');
+      this.composerEl.querySelector('.lc-error-text')?.remove();
+    };
+
+    const distributeDigits = (startIdx: number, raw: string) => {
+      const digits = raw.replace(/\D/g, '').slice(0, length - startIdx);
+      if (!digits) return;
+      clearOtpError();
+      for (let k = 0; k < digits.length; k++) {
+        inputs[startIdx + k].value = digits[k];
+      }
+      const nextIdx = Math.min(startIdx + digits.length, length - 1);
+      inputs[nextIdx].focus();
+      tryAutoSubmit();
+    };
+
     for (let i = 0; i < length; i++) {
       const inp = document.createElement('input');
-      inp.className = 'lc-input';
-      inp.maxLength = 1;
+      inp.className = 'lc-input lc-otp-digit';
+      inp.maxLength = i === 0 ? length : 1;
       inp.inputMode = 'numeric';
+      inp.autocomplete = i === 0 ? 'one-time-code' : 'off';
       inp.addEventListener('input', () => {
-        inp.value = inp.value.replace(/\D/g, '');
+        const digits = inp.value.replace(/\D/g, '');
+        if (digits.length > 1) {
+          distributeDigits(i, digits);
+          return;
+        }
+        inp.value = digits;
+        clearOtpError();
         if (inp.value && inputs[i + 1]) inputs[i + 1].focus();
-        // Ported from widget/ (2026-11-20) — auto-verify the moment the last digit lands, mobile
-        // only (desktop keeps the explicit Verify button below).
-        if (window.matchMedia('(max-width:768px)').matches && inputs.every((f) => f.value.length === 1)) {
-          const code = inputs.map((f) => f.value).join('');
-          this.submitUserValue(stepId, code, '••••••', true);
+        tryAutoSubmit();
+      });
+      inp.addEventListener('paste', (e) => {
+        const text = e.clipboardData?.getData('text') ?? '';
+        const digits = text.replace(/\D/g, '');
+        if (digits.length > 1) {
+          e.preventDefault();
+          distributeDigits(i, digits);
         }
       });
       inp.addEventListener('keydown', (e) => {
         if (e.key === 'Backspace' && !inp.value && inputs[i - 1]) inputs[i - 1].focus();
+        if (e.key === 'Enter' && !btn.disabled) btn.click();
       });
       inputs.push(inp);
       boxes.appendChild(inp);
     }
     wrap.appendChild(boxes);
 
-    const btn = document.createElement('button');
-    btn.className = 'lc-primary-btn';
-    btn.textContent = 'Verify OTP';
-    btn.onclick = () => {
-      const code = inputs.map((i) => i.value).join('');
-      // Deferred: a wrong attempt shouldn't leave a "••••••" bubble sitting in the chat log
-      // forever — only worth showing once we know it actually worked.
-      this.submitUserValue(stepId, code, '••••••', true);
-    };
-    wrap.appendChild(btn);
-
     const RESEND_COOLDOWN_SECONDS = 30;
     const resend = document.createElement('button');
-    resend.className = 'lc-ghost-btn';
+    resend.type = 'button';
+    resend.className = 'lc-otp-resend';
     let cooldownTimer: ReturnType<typeof setInterval> | undefined;
     this.cleanupFns.push(() => clearInterval(cooldownTimer));
 
-    // An OTP was just sent to land on this step, so resend starts on cooldown rather than
-    // immediately clickable — ticks down once a second until it's enabled.
+    const formatTimer = (sec: number) => `0:${String(sec).padStart(2, '0')}`;
+
     const startCooldown = (seconds: number) => {
       clearInterval(cooldownTimer);
       let remaining = seconds;
       resend.disabled = true;
-      resend.textContent = `Resend OTP (${remaining}s)`;
+      resend.classList.add('lc-otp-resend-waiting');
+      resend.innerHTML = `${ICON.clock}<span>Resend available in ${formatTimer(remaining)}</span>`;
       cooldownTimer = setInterval(() => {
         remaining -= 1;
         if (remaining <= 0) {
           clearInterval(cooldownTimer);
           resend.disabled = false;
-          resend.textContent = 'Resend OTP';
+          resend.classList.remove('lc-otp-resend-waiting');
+          resend.innerHTML = `${ICON.restart}<span>Resend OTP</span>`;
           return;
         }
-        resend.textContent = `Resend OTP (${remaining}s)`;
+        resend.innerHTML = `${ICON.clock}<span>Resend available in ${formatTimer(remaining)}</span>`;
       }, 1000);
     };
 
     resend.onclick = async () => {
       clearInterval(cooldownTimer);
       resend.disabled = true;
-      resend.textContent = 'Sending…';
+      resend.classList.add('lc-otp-resend-waiting');
+      resend.innerHTML = `${ICON.clock}<span>Sending new OTP…</span>`;
       try {
         const result = await this.api.resendOtp(this.sessionToken!);
         if ('ok' in result) {
@@ -1273,26 +1479,27 @@ export class ChatWidget {
       } catch (err) {
         await this.appendBotBubble(describeApiError(err, "Couldn't resend the OTP right now — please try again shortly."));
       }
-      // Restart the cooldown either way — a failure here almost always means a cooldown (ours or
-      // the real backend's) is still active, so immediately re-enabling would just fail again.
       startCooldown(RESEND_COOLDOWN_SECONDS);
     };
     wrap.appendChild(resend);
     startCooldown(RESEND_COOLDOWN_SECONDS);
 
-    // Lets a customer back out of a typo'd mobile number before ever verifying it — only makes
-    // sense on the very first OTP (otpDedupe verifies the mobile number itself); every other OTP
-    // step this same composer renders for (bureau consent, PAN/email duplicate-verify) is either
-    // re-confirming an already-verified number or one the customer doesn't own to begin with, so
-    // "edit it" would be meaningless there. There's no partial "go back one step" in this engine
-    // (it only ever walks forward), so this is a full restart under the hood — safe with no
-    // confirmation this early, since at most an intent choice is lost (2026-10-17 instruction).
+    btn.onclick = () => {
+      const code = inputs.map((i) => i.value).join('');
+      this.submitUserValue(stepId, code, '••••••', true);
+    };
+    wrap.appendChild(btn);
+
     if (stepId === 'otpDedupe') {
+      const editWrap = document.createElement('div');
+      editWrap.className = 'lc-text-link-row';
       const editNumber = document.createElement('button');
-      editNumber.className = 'lc-ghost-btn';
-      editNumber.textContent = 'Wrong number? Edit it';
+      editNumber.type = 'button';
+      editNumber.className = 'lc-text-link';
+      editNumber.textContent = 'Change number';
       editNumber.onclick = () => this.restart();
-      wrap.appendChild(editNumber);
+      editWrap.appendChild(editNumber);
+      wrap.appendChild(editWrap);
     }
 
     this.composerEl.appendChild(wrap);
@@ -1309,48 +1516,53 @@ export class ChatWidget {
     void this.sendAndRender(stepId, value);
   }
 
-  /** Shown immediately (before the request even goes out), not after — see NEXT_STEP_LOADING_LABEL. */
   private showLoadingRow(label: string): HTMLElement {
     const row = document.createElement('div');
-    row.className = 'lc-row lc-bot';
-    row.innerHTML = `<div class="lc-avatar">${this.botAvatarHtml}</div><div class="lc-loading-row"><div class="lc-spinner"></div><span></span></div>`;
+    row.className = 'lc-row lc-bot lc-loading-bot';
+    row.innerHTML = `<div class="lc-loading-row"><div class="lc-avatar">${this.botAvatarHtml}</div><div class="lc-spinner"></div><span></span></div>`;
     row.querySelector('span')!.textContent = label;
     this.chatLogEl.appendChild(row);
     this.scrollDown();
     return row;
   }
 
-  /** Shown the instant the eligibility computation starts (this is the slowest step — a real
-   * lead-creation + lender-offers round trip) — a placeholder shaped like the real result card,
-   * not a number, since we don't have one yet and showing a made-up one would be misleading. */
+  /** Offer-card-shaped shimmer skeleton (Figma C2) shown while eligibility is computing. */
   private showSkeletonCard(): HTMLElement {
     this.clearComposer();
-    const card = document.createElement('div');
-    card.className = 'lc-skeleton-card';
-    card.innerHTML = `
-      <div class="lc-skeleton-badge"></div>
-      <div class="lc-skeleton-estimating">Estimating<span class="lc-skeleton-dots"><span></span><span></span><span></span></span></div>
-      <div class="lc-skeleton-bar lc-skeleton-bar-amount"></div>
-      <div class="lc-skeleton-grid">
-        <div class="lc-skeleton-bar"></div>
-        <div class="lc-skeleton-bar"></div>
-        <div class="lc-skeleton-bar"></div>
-        <div class="lc-skeleton-bar"></div>
+    const wrap = document.createElement('div');
+    wrap.className = 'lc-skeleton-wrap';
+    wrap.innerHTML = `
+      <div class="lc-typing-wrap" style="margin-bottom:4px">
+        <div class="lc-avatar">${this.botAvatarHtml}</div>
+        <div class="lc-typing"><span></span><span></span><span></span></div>
+      </div>
+      <div class="lc-skeleton-offer">
+        <div class="lc-skeleton-circle"></div>
+        <div class="lc-skeleton-lines">
+          <div class="lc-skeleton-bar" style="width:68%"></div>
+          <div class="lc-skeleton-bar" style="width:92%"></div>
+        </div>
+        <div class="lc-skeleton-pill"></div>
+      </div>
+      <div class="lc-skeleton-offer">
+        <div class="lc-skeleton-circle"></div>
+        <div class="lc-skeleton-lines">
+          <div class="lc-skeleton-bar" style="width:60%"></div>
+          <div class="lc-skeleton-bar" style="width:86%"></div>
+        </div>
+        <div class="lc-skeleton-pill"></div>
+      </div>
+      <div class="lc-chatbar lc-chatbar-disabled" aria-hidden="true">
+        <span class="lc-chatbar-locked-text">Checking partner lenders…</span>
+        <span class="lc-chatbar-send lc-chatbar-send-muted">${ICON.send}</span>
       </div>
     `;
-    this.composerEl.appendChild(card);
+    this.composerEl.appendChild(wrap);
     this.scrollDown();
-    return card;
+    return wrap;
   }
 
   private async sendAndRender(stepId: string | undefined, value: string | undefined) {
-    // Home Loan/LAP's own terminal "about to compute eligibility" step is literally 'profileSummary'
-    // — Gold Loan's equivalent (right before glResult) is glProfileSummary, which never got this
-    // skeleton treatment at all until now (2026-10-21 — reported showing nothing here). Business
-    // Loan/LAS have their own equivalents too (blProfileSummary/lasProfileSummary) but their result
-    // is a lead-only confirmation with no eligibility amount ever shown — this skeleton's shape
-    // (an amount bar + stat grid) would visually promise a number that never actually appears for
-    // them, so left as plain message steps for those two rather than reusing a mismatched skeleton.
     const isEligibilityCompute = stepId === 'profileSummary' || stepId === 'glProfileSummary';
     const loadingLabel = stepId ? NEXT_STEP_LOADING_LABEL[stepId] : undefined;
     const loadingRow = !isEligibilityCompute && loadingLabel ? this.showLoadingRow(loadingLabel) : null;
@@ -1358,7 +1570,7 @@ export class ChatWidget {
     const gen = ++this.requestGen;
     try {
       const resp = await this.api.send({ sessionToken: this.sessionToken!, stepId, value });
-      if (gen !== this.requestGen) return; // a newer request (e.g. Start over) began while this one was in flight — discard this stale reply
+      if (gen !== this.requestGen) return;
       loadingRow?.remove();
       skeletonCard?.remove();
       await this.renderTurn(resp);
@@ -1370,6 +1582,7 @@ export class ChatWidget {
         safeRemoveItem(STORAGE_KEY);
         this.sessionToken = null;
         this.chatLogEl.innerHTML = '';
+        this.panelEl.classList.remove('lc-welcome-mode');
         return this.start();
       }
       this.renderFatalError(describeApiError(err, 'Sorry, something went wrong on our end. Please try again in a moment.'));
@@ -1377,21 +1590,23 @@ export class ChatWidget {
   }
 
   private renderFatalError(message = 'Sorry, something went wrong on our end. Please try again in a moment.') {
+    this.exitWelcomeMode();
     this.clearComposer();
-    const row = document.createElement('div');
-    row.className = 'lc-row lc-bot';
-    row.innerHTML = `<div class="lc-avatar">${this.botAvatarHtml}</div><div class="lc-bubble"></div>`;
-    row.querySelector('.lc-bubble')!.textContent = message;
-    this.chatLogEl.appendChild(row);
+    const banner = document.createElement('div');
+    banner.className = 'lc-alert-banner';
+    banner.innerHTML = `${ICON.alertCircle}<span></span>`;
+    banner.querySelector('span')!.textContent = message;
+    this.composerEl.appendChild(banner);
+
     const btn = document.createElement('button');
-    btn.className = 'lc-ghost-btn';
-    btn.textContent = 'Retry';
+    btn.type = 'button';
+    btn.className = 'lc-primary-btn';
+    btn.innerHTML = `<span>Try again</span><span class="lc-cta-icon">${ICON.arrowUpRightCircle}</span>`;
     btn.onclick = () => this.start();
     this.composerEl.appendChild(btn);
+    this.scrollDown();
   }
 
-  // Ported from widget/ (2026-11-20) — themed replacement for the native window.confirm() used by
-  // "Start over", styled with this app's own lc- classes/vars rather than CIS's la- ones.
   private showConfirmDialog(title: string, body: string, onConfirm: () => void) {
     const existing = this.panelEl.querySelector('.lc-confirm-overlay');
     if (existing) existing.remove();
@@ -1403,7 +1618,7 @@ export class ChatWidget {
         <p>${body}</p>
         <div class="lc-confirm-actions">
           <button type="button" class="lc-confirm-cancel" data-confirm-cancel>Cancel</button>
-          <button type="button" class="lc-primary-btn lc-confirm-ok" data-confirm-ok>Yes, start over</button>
+          <button type="button" class="lc-confirm-ok" data-confirm-ok>Yes, start over</button>
         </div>
       </div>
     `;
@@ -1428,34 +1643,30 @@ export class ChatWidget {
   }
 
   private restart() {
-    // Invalidate any request still in flight from before this restart (security-review finding,
-    // 2026-10-23) — without this, a reply to the OLD conversation could land right after and
-    // overwrite the freshly-reset screen with stale content.
     this.requestGen++;
     this.startRetryCount = 0;
     safeRemoveItem(STORAGE_KEY);
     this.sessionToken = null;
+    this.lastResult = null;
     this.resultCardShown = false;
     this.resultCollapsed = false;
     this.panOfferOffered = false;
     this.panOfferNeedsMobile = false;
     this.panOfferResolved = null;
     this.statusActionsShown = false;
+    this.panelEl.classList.remove('lc-welcome-mode');
     this.chatLogEl.innerHTML = '';
+    this.clearComposer();
     void this.start();
   }
 
-  /** Lets the customer collapse the (potentially long) result card into a one-line pill and bring
-   * it back later without losing it or re-fetching anything — both elements already exist in the
-   * DOM (rendered by renderResultCard), this just toggles which one is visible. Also restores
-   * whichever state was active before a profile-panel edit re-rendered the card's contents. */
   private wireResultMinimize() {
     const expanded = this.resultContainerEl.querySelector<HTMLElement>('#lc-result-expanded');
     const pill = this.resultContainerEl.querySelector<HTMLButtonElement>('#lc-result-pill');
     const minimizeBtn = this.resultContainerEl.querySelector<HTMLButtonElement>('#lc-btn-minimize');
     if (!expanded || !pill || !minimizeBtn) return;
 
-    expanded.style.display = this.resultCollapsed ? 'none' : 'block';
+    expanded.style.display = this.resultCollapsed ? 'none' : 'flex';
     pill.style.display = this.resultCollapsed ? 'flex' : 'none';
 
     minimizeBtn.onclick = () => {
@@ -1466,10 +1677,9 @@ export class ChatWidget {
     pill.onclick = () => {
       this.resultCollapsed = false;
       pill.style.display = 'none';
-      expanded.style.display = 'block';
+      expanded.style.display = 'flex';
     };
   }
-
 }
 
 function sleep(ms: number) {

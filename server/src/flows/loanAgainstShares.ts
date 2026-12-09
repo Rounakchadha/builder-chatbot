@@ -16,6 +16,7 @@ import { ensureLeadOnce, type LeadSyncResult } from '../services/lead.service';
 import { sendLeadCreatedWebhook } from '../services/webhook.service';
 import { findMissingMandatoryFields, logMissingMandatoryFields } from '../services/mandatoryFields.service';
 import { calcAge, MIN_APPLICANT_AGE_YEARS } from './homeLoan';
+import { isSandboxMobile, isSandboxPan } from '../config/sandbox';
 
 /**
  * Loan Against Securities (shares / mutual funds) — branches off homeLoan.ts's 'product' step,
@@ -38,6 +39,26 @@ import { calcAge, MIN_APPLICANT_AGE_YEARS } from './homeLoan';
  */
 function isLAS(ctx: StepContext): boolean {
   return ctx.answers.product === 'Loan Against Securities';
+}
+
+/** Direct request, 2026-12-03 — the sandbox test identity (config/sandbox.ts) should see a
+ * complete-looking demo for every product, including this one, even though LAS deliberately has no
+ * real eligibility/offers computation for genuine customers (see this file's own "No eligibility/
+ * offers at all for this product" comment above). Fixed placeholder numbers only, 3 banks, same
+ * standard annuity EMI every other mock/real offer in this codebase uses — never shown to a real
+ * (non-sandbox) customer. */
+export function placeholderLenderOffers(loanAmountRequested: number): NonNullable<EligibilityResultPayload['offers']> {
+  const amount = Math.max(loanAmountRequested, 100_000);
+  const emi = (principal: number, ratePercent: number, tenureYears: number) => {
+    const r = ratePercent / 100 / 12;
+    const n = tenureYears * 12;
+    return Math.round((principal * r * Math.pow(1 + r, n)) / (Math.pow(1 + r, n) - 1));
+  };
+  return [
+    { name: 'ICICI Bank', amountLakh: Number((amount / 100_000).toFixed(2)), rate: '10.5', tenureYears: 3, emi: emi(amount, 10.5, 3) },
+    { name: 'HDFC Bank', amountLakh: Number(((amount * 0.95) / 100_000).toFixed(2)), rate: '11', tenureYears: 3, emi: emi(amount * 0.95, 11, 3) },
+    { name: 'Axis Bank', amountLakh: Number(((amount * 0.9) / 100_000).toFixed(2)), rate: '11.5', tenureYears: 3, emi: emi(amount * 0.9, 11.5, 3) },
+  ];
 }
 
 function isSharesVariant(ctx: StepContext): boolean {
@@ -251,6 +272,7 @@ export const loanAgainstSharesSteps: StepDefinition[] = [
       // back to the placeholder RM only when running on the mock lead service (no real API
       // configured) — the real service always returns one (see PRODUCT_CODE's 'LAS' entry).
       const leadCreated = lead.status === 'synced';
+      const isSandboxCustomer = isSandboxMobile(ctx.answers.mobile as string | undefined) || isSandboxPan(ctx.answers.pan as string | undefined);
       const resultPayload: EligibilityResultPayload = {
         eligible: true,
         name: ctx.answers.name as string | undefined,
@@ -261,6 +283,7 @@ export const loanAgainstSharesSteps: StepDefinition[] = [
         rm: lead.rm ?? pickRm(seedKey),
         leadId: lead.builderLeadId ?? undefined,
         leadCreated,
+        ...(isSandboxCustomer ? { offers: placeholderLenderOffers(Number(ctx.answers.lasLoanAmount) || 500_000) } : {}),
       };
       // No explicit "submit" button for this product either (lead capture only) — a real lead
       // means the application already went in, same reasoning as Business Loan's blResult.

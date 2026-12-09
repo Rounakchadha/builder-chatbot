@@ -142,22 +142,30 @@ export function evaluateLender(code: LenderCode, data: LenderDecisionData, facts
 
   const feeTier = data.processingFee.find((t) => t.employment === emp && condsHold(facts.monthlyIncome, t.income));
 
+  const maxEligibleAmount = foirTier
+    ? computeAffordableAmount(foirTier.foirCapPercent / 100, facts, rateTier.ratePercent, loanAmount.max, loanAmount.min, getLtvCapPercent(facts.loanAmountRequested))
+    : undefined;
+
+  // null (not undefined) specifically means computeAffordableAmount found a real, known FOIR tier
+  // but the applicant's actual affordable amount falls below this lender's minimum loan size — a
+  // genuine disqualification, not a "couldn't check" case (undefined, from no matching FOIR tier,
+  // stays a warning further up and doesn't reject here, same as every other requireIfKnown gate).
+  if (maxEligibleAmount === null) {
+    return {
+      lender: code,
+      eligible: false,
+      reasons: [...g.reasons, `Eligible loan amount based on income/FOIR falls below this lender's minimum loan amount of ₹${loanAmount.min.toLocaleString('en-IN')}`],
+      warnings: g.warnings,
+    };
+  }
+
   return {
     lender: code,
     eligible: true,
     reasons: g.reasons,
     warnings: g.warnings,
     estimatedRatePercent: rateTier.ratePercent,
-    maxEligibleAmount: foirTier
-      ? computeAffordableAmount(
-          foirTier.foirCapPercent / 100,
-          facts,
-          rateTier.ratePercent,
-          loanAmount.max,
-          loanAmount.min,
-          getLtvCapPercent(facts.loanAmountRequested),
-        )
-      : undefined,
+    maxEligibleAmount,
     processingFeePercentMin: feeTier?.type === 'percent' ? feeTier.value : undefined,
     processingFeeFlatRupees: feeTier?.type === 'flat_rupees' ? feeTier.value : undefined,
     maxTenureMonths: roundDownToMultipleOf12(Math.max(0, (retirementAge - facts.age) * 12)),

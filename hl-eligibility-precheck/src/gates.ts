@@ -73,6 +73,15 @@ const LOAN_AMOUNT_ROUNDING_STEP = 25_000;
  * `maxEmi` is headroom DOWN TO the lender's own FOIR ceiling (foirCapPercent * income -
  * existingMonthlyEmi), not up to 100% of income — real policy, not advisory.
  */
+/** Returns `null` when the applicant's real income/FOIR/LTV-based affordable amount falls below
+ * this lender's own minimum loan size — a real, basic disqualifying gate every actual lender
+ * applies (nobody writes a ₹3L loan through a lender whose floor is ₹25L). Bug fixed 2026-12-02:
+ * this used to `Math.max(amount, minLoanAmount)`, which FLOORED the reported amount UP to the
+ * minimum regardless of whether the applicant's numbers actually supported it — meaning no lender
+ * could ever be rejected for amount, only for failing an age/CIBIL/income-threshold/FOIR-cap gate
+ * outright. That's the main reason this service was showing ~21/21 lenders "eligible" for nearly
+ * every applicant while Bitsflow's real BRE (which does reject on amount) showed noticeably fewer —
+ * not a bureau-depth-facts gap, a straightforwardly wrong floor/ceiling directionality here. */
 export function computeAffordableAmount(
   foirCapPercent: number,
   facts: { monthlyIncome: number; existingMonthlyEmi?: number; tenureMonths: number; propertyValue: number },
@@ -80,14 +89,15 @@ export function computeAffordableAmount(
   maxLoanAmountCeiling: number,
   minLoanAmount = 0,
   ltvCapPercent: number = Infinity,
-): number {
+): number | null {
   const maxEmi = Math.max(0, foirCapPercent * facts.monthlyIncome - (facts.existingMonthlyEmi ?? 0));
   const r = rateMinPercent / 100 / 12;
   const n = facts.tenureMonths;
   const incomeBasedAmount = r > 0 ? (maxEmi * (1 - Math.pow(1 + r, -n))) / r : maxEmi * n;
   const ltvBasedAmount = ltvCapPercent * facts.propertyValue;
   const amount = Math.min(incomeBasedAmount, ltvBasedAmount);
-  const capped = Math.max(Math.min(amount, maxLoanAmountCeiling), minLoanAmount);
+  if (amount < minLoanAmount) return null; // genuinely doesn't clear this lender's minimum ticket size
+  const capped = Math.min(amount, maxLoanAmountCeiling);
   // Rounded DOWN to a multiple of ₹25,000 — never up, since that would offer more than the math
   // actually supports.
   return Math.floor(capped / LOAN_AMOUNT_ROUNDING_STEP) * LOAN_AMOUNT_ROUNDING_STEP;

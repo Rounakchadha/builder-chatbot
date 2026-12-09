@@ -2,6 +2,7 @@ import { env } from '../config/env';
 import { finfinityClient, FinfinityApiError } from './finfinityClient';
 import { generateLeadId, pickRm } from '../flows/rm';
 import { ensureLeadOnce } from './lead.service';
+import { journeyWorkflowService } from './journeyWorkflow.service';
 import { maskPan } from '../lib/crypto';
 import { logger } from '../lib/logger';
 
@@ -365,8 +366,24 @@ class RealBusinessLoanService implements BusinessLoanService {
       },
       { token: input.token, retryOnTransient: false },
     );
+
+    // 2026-12-07: per CIS's documented sequence, businessloandtl is followed by a 3-hit
+    // journeyWorkflow loop (sets current_page to /BLObligationDetail -> /BLLoanDetail ->
+    // /BLLoanCalculator -> /BLAddressSelection) — see journeyWorkflow.service.ts.
+    await journeyWorkflowService.advance(input.leadId, Number(input.leadId), input.token, 3);
   }
 }
 
-export const businessLoanService: BusinessLoanService = env.FINFINITY_API_BASE_URL ? new RealBusinessLoanService() : new MockBusinessLoanService();
+const configuredBusinessLoanService: BusinessLoanService = env.FINFINITY_API_BASE_URL ? new RealBusinessLoanService() : new MockBusinessLoanService();
+const sandboxBusinessLoanService: BusinessLoanService = new MockBusinessLoanService();
+
+/** Same per-call sandbox routing as lead/eligibility/personalLoanFinancer.service.ts — createLead
+ * itself already goes through ensureLeadOnce (gated there), so only the two OTHER real calls this
+ * service makes (both keyed by leadId, which is already "MOCK-"-prefixed for a sandbox customer by
+ * the time either of these runs) need gating here. */
+export const businessLoanService: BusinessLoanService = {
+  createLead: (input) => configuredBusinessLoanService.createLead(input),
+  fetchGstFromPan: (leadId, pan, token) => (leadId.startsWith('MOCK-') ? sandboxBusinessLoanService : configuredBusinessLoanService).fetchGstFromPan(leadId, pan, token),
+  saveDetails: (input) => (input.leadId.startsWith('MOCK-') ? sandboxBusinessLoanService : configuredBusinessLoanService).saveDetails(input),
+};
 export { CONSTITUTION_TO_BUSINESS_TYPE };

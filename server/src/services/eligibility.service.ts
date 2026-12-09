@@ -2,6 +2,7 @@ import type { LenderOffer, Segment } from '@builder-chatbot/shared';
 import { env } from '../config/env';
 import { computeEligibility, computeLenderEligibility, LENDERS } from '../flow-engine/eligibility';
 import { finfinityClient } from './finfinityClient';
+import { journeyWorkflowService } from './journeyWorkflow.service';
 
 export interface EligibilityInput {
   segment: Segment;
@@ -174,6 +175,10 @@ class RealEligibilityService implements EligibilityService {
     const data = results[0]?.data?.[0];
     if (!data) throw new Error('getcustomeroffers returned no data');
 
+    // 2026-12-07: single journeyWorkflow hit after getcustomeroffers succeeds (sets Bitsflow's
+    // current_page to /CustomerLoanOffers for both HL and LAP) — see journeyWorkflow.service.ts.
+    await journeyWorkflowService.advance(input.leadId, Number(input.leadId), input.token, 1);
+
     const offers: LenderOffer[] = data.final_lender_list
       .map((l) => ({
         name: l.lender_name,
@@ -191,7 +196,13 @@ class RealEligibilityService implements EligibilityService {
         isSelectable: l.is_selectable,
         unselectableReason: l.unselectable_reason,
         existingLeadId: l.existing_lead_id,
-        propertyCappedAmountLakh: l.final_elig_prop_based !== undefined ? l.final_elig_prop_based / 100000 : undefined,
+        // Bug fixed 2026-12-04 (real LAP lead, same response as the financialEligibilityLakh 0-bug
+        // above) — Bitsflow sends a literal `null` here (not just undefined) when there's no real
+        // property-based cap for this lender, and `!== undefined` let that null through as if it
+        // were a genuine ₹0 cap, zeroing out every lender's displayed amount in the widget's own
+        // per-lender property-cap math. Only a real positive number counts as "provided" now, same
+        // "0/null can be real data, not just missing" guard already applied elsewhere in this file.
+        propertyCappedAmountLakh: typeof l.final_elig_prop_based === 'number' && l.final_elig_prop_based > 0 ? l.final_elig_prop_based / 100000 : undefined,
       }))
       // Security-review finding, 2026-10-23: this used to trust getcustomeroffers already returned
       // lenders best-first and just took offers[0] — nothing actually guaranteed that ordering.
@@ -217,4 +228,16 @@ class RealEligibilityService implements EligibilityService {
   }
 }
 
-export const eligibilityService: EligibilityService = env.FINFINITY_OFFERS_ENABLED ? new RealEligibilityService() : new MockEligibilityService();
+const configuredEligibilityService: EligibilityService = env.FINFINITY_OFFERS_ENABLED ? new RealEligibilityService() : new MockEligibilityService();
+const sandboxEligibilityService: EligibilityService = new MockEligibilityService();
+
+/** Same per-call sandbox routing as lead.service.ts/pan/bureau/dedupe — gated the same way
+ * lead.service.ts's updateLead/setOfferTenure are (by the leadId's own "MOCK-" prefix, which
+ * lead.service.ts's createLead always produces for a sandbox customer — see its own comment),
+ * since EligibilityInput carries a leadId but no raw PAN/mobile to check directly. Direct request,
+ * 2026-12-03: "all the products should show [placeholder offers]" for the sandbox test identity —
+ * this is Home Loan/LAP's own real getcustomeroffers call, which would otherwise crash the same way
+ * lead creation did (no real remoteCustomerId/token exists for a sandbox identity to send). */
+export const eligibilityService: EligibilityService = {
+  evaluate: (input) => (input.leadId?.startsWith('MOCK-') ? sandboxEligibilityService : configuredEligibilityService).evaluate(input),
+};

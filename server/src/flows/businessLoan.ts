@@ -9,6 +9,8 @@ import { leadCreatedMessage } from './rm';
 import { sendLeadCreatedWebhook } from '../services/webhook.service';
 import { findMissingMandatoryFields, logMissingMandatoryFields } from '../services/mandatoryFields.service';
 import { calcAge, MIN_APPLICANT_AGE_YEARS } from './homeLoan';
+import { isSandboxMobile, isSandboxPan } from '../config/sandbox';
+import { placeholderLenderOffers } from './loanAgainstShares';
 import {
   businessLoanService,
   CONSTITUTION_TO_BUSINESS_TYPE,
@@ -699,6 +701,9 @@ export const businessLoanSteps: StepDefinition[] = [
       // Business Loan never computes eligibility/offers — no real BL BRE exists, and the spec for
       // this product is lead capture only (2026-10-16 direct instruction: "we never calculate
       // eligibility, just capture lead" — same minimal spirit as Loan Against Securities).
+      // Sandbox test identity exception (config/sandbox.ts), 2026-12-03 direct request: "all the
+      // products should show [placeholder offers]" — same reasoning/helper as loanAgainstShares.ts.
+      const isSandboxCustomer = isSandboxMobile(ctx.answers.mobile as string | undefined) || isSandboxPan(ctx.answers.pan as string | undefined);
       const resultPayload: EligibilityResultPayload = {
         eligible: true,
         name: ctx.answers.name as string | undefined,
@@ -709,6 +714,7 @@ export const businessLoanSteps: StepDefinition[] = [
         rm: ctx.answers.blLeadRm as { name: string; phone: string; email: string },
         leadId: ctx.answers.blLeadId as string,
         leadCreated: true,
+        ...(isSandboxCustomer ? { offers: placeholderLenderOffers(Number(ctx.answers.blLoanAmount) || 500_000) } : {}),
       };
       // A real lead means the application is actually in with Finfinity — no explicit "submit"
       // button exists for this product (lead capture only), so reaching here IS the submission.

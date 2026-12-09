@@ -1,6 +1,7 @@
 import { CHECK_ELIGIBILITY, CHECK_EXISTING_APPLICATION, COLLATERAL_TYPES, LOAN_TYPES, PRODUCT_OPTIONS, PROPERTY_TYPES, SEGMENTS, type EligibilityResultPayload } from '@builder-chatbot/shared';
 import type { Answers, FlowDefinition, StepContext } from '../flow-engine/types';
 import { encryptPii, hmacLookup, maskMobile, maskPan } from '../lib/crypto';
+import { isSandboxMobile } from '../config/sandbox';
 import { escapeHtml } from '../lib/escapeHtml';
 import { logger } from '../lib/logger';
 import type { SemanticHint } from '../lib/matchChoice';
@@ -18,12 +19,13 @@ import { homeLoanEligibilityService, mapSegmentToHlEmploymentType, mapPropertyTy
 import { lenderNamesMatch } from './personalLoan';
 import { findMissingMandatoryFields, logMissingMandatoryFields } from '../services/mandatoryFields.service';
 import { ensureLeadOnce, leadService, markLeadFinancialsSynced, PRODUCT_CODE } from '../services/lead.service';
-import { panService } from '../services/pan.service';
+import { panService, maskName, genderIdFor, type PanIdentity } from '../services/pan.service';
 import { pincodeService } from '../services/pincode.service';
 import { sendLeadCreatedWebhook } from '../services/webhook.service';
 import { smsService, enforceDuplicateVerifyRateLimit } from '../services/sms.service';
 import { rememberIdentity } from '../services/identity.service';
 import { rememberProfile } from '../services/profile.service';
+import { fetchRealHlBureauDepthFacts } from '../services/creditReport.service';
 import { statusService } from '../services/status.service';
 import { generateLeadId, pickRm } from './rm';
 
@@ -281,6 +283,35 @@ function productOptionsFor(ctx: StepContext): string[] {
  * lookupApplicationStatus reveals a real application's status against a number nobody has proven
  * they own yet (previously nothing gated this at all — anyone who knew a customer's mobile number
  * could ask for their application status with zero verification). */
+// Placeholder, never a real backend credential — only ever set for a SANDBOX_TEST_MOBILE customer
+// (see config/sandbox.ts), whose every downstream call is already routed to a mock service that
+// never actually sends this anywhere real. Its only job is to be a truthy value so
+// triggerOtpDedupe/otpDedupe's own `!ctx.answers.finfinityAccessToken` guards skip themselves.
+const SANDBOX_ACCESS_TOKEN = 'sandbox-mock-token';
+
+/** Shared by panFetch and panRetryFetch — direct request, 2026-12-04 (a real getpandetail outage
+ * prompted this): a brand-new customer used to get permanently stuck here with no way forward at
+ * all if this ONE Bitsflow endpoint was down, since nothing downstream has ever had a fallback for
+ * it. `UserFacingError` (a genuine "that PAN looks invalid" rejection, not an outage) still throws
+ * as before — re-entering the same PAN is the right next step there, not asking for name/DOB
+ * manually. Anything else (network failure, 5xx, timeout) falls back to asking the customer
+ * directly instead, via the manual-entry steps right after panFetch below. Safe to do: Bitsflow's
+ * own updateCustomer call never actually sends name/dob onward either way (confirmed 2026-11-26 —
+ * see profileFoundIdentityBackfill's own comment: updatecustomerv3 rejects dob outright, and
+ * Bitsflow derives both server-side themselves the moment pan is set) — so a manually-typed
+ * identity is exactly as "sent to Bitsflow" as a real PAN-lookup one always was: not directly, by
+ * design, in either case. Only used locally (age calc, profile display, mandatory-fields check). */
+async function lookupPanOrFallback(ctx: StepContext): Promise<{ identity: PanIdentity } | { panLookupFailed: true }> {
+  try {
+    const identity = await panService.lookup(ctx.answers.pan as string, ctx.answers.finfinityAccessToken as string | undefined);
+    return { identity };
+  } catch (err) {
+    if (err instanceof UserFacingError) throw err;
+    logger.error({ err, conversationId: ctx.conversationId, event: 'pan_lookup_failed_falling_back_to_manual' }, 'getpandetail failed — falling back to manual name/DOB entry');
+    return { panLookupFailed: true };
+  }
+}
+
 function needsIdentityOtp(answers: Answers): boolean {
   return isEligibilityIntent(answers) || answers.intent === CHECK_EXISTING_APPLICATION;
 }
@@ -488,9 +519,15 @@ function buildProfileSummary(ctx: StepContext): string {
 // project's "never reject on requested amount" standing rule).
 const HL_PRECHECK_TENURE_MONTHS = 240;
 
-function buildHlPrecheckFacts(ctx: StepContext): HlEligibilityFacts {
+/** Real bureau-depth facts (via creditreport_data — see creditReport.service.ts) when a report is
+ * actually available, merged over the otherwise-all-undefined credit-behavior fields — same "never
+ * block or change the customer-facing path over this" rule as personalLoan.ts's own version. */
+async function buildHlPrecheckFacts(ctx: StepContext): Promise<HlEligibilityFacts> {
   const a = ctx.answers;
   const propertyValue = Number(a.propertyValue) || 0;
+  const remoteCustomerId = Number(a.remoteCustomerId) || undefined;
+  const realBureauDepthFacts = remoteCustomerId ? await fetchRealHlBureauDepthFacts(remoteCustomerId, a.finfinityAccessToken as string | undefined, 'CIBIL') : null;
+
   return {
     cibilScore: Number(a.creditScore) || 0,
     monthlyIncome: Number(a.income) || 0,
@@ -502,6 +539,7 @@ function buildHlPrecheckFacts(ctx: StepContext): HlEligibilityFacts {
     tenureMonths: HL_PRECHECK_TENURE_MONTHS,
     propertyType: mapPropertyTypeToHl(a.propertyType as string | undefined),
     existingMonthlyEmi: Number(a.emi) || 0,
+    ...realBureauDepthFacts,
   };
 }
 
@@ -516,7 +554,7 @@ function buildHlPrecheckFacts(ctx: StepContext): HlEligibilityFacts {
  * why getcustomeroffers's rejected_lender_list isn't available at this layer today. */
 async function runOwnHlBreComparison(ctx: StepContext, leadId: string | undefined, realOffers: EligibilityResultPayload['offers']): Promise<void> {
   try {
-    const facts = buildHlPrecheckFacts(ctx);
+    const facts = await buildHlPrecheckFacts(ctx);
     const ownBreResults: HlLenderEligibility[] = await homeLoanEligibilityService.checkAll(facts);
     await prisma.hlBreComparison.create({
       data: {
@@ -609,7 +647,13 @@ async function computeEligibilityPayload(
   // applicant_list[0].eligibility_amount (see eligibility.service.ts's incomeBasedEligibilityLakh) —
   // falls back to the old best-offer reading only for the mock/placeholder path, which has no such
   // field at all.
-  const financialEligibilityLakh = outcome.incomeBasedEligibilityLakh ?? outcome.offers?.[0]?.amountLakh;
+  // Bug fixed 2026-12-04 (real LAP lead, Bitsflow's own test: showed ₹0 financial eligibility even
+  // though all 17 lenders in the same response had real, non-zero offers) — same "0 can be a real
+  // live value, not just missing" trap as propertyBasedEligibilityLakh below: `??` only treats
+  // undefined as "not provided", so a literal 0 from applicant_list[0].eligibility_amount slipped
+  // through as the headline figure instead of falling back to the best real offer.
+  const financialEligibilityLakh =
+    outcome.incomeBasedEligibilityLakh && outcome.incomeBasedEligibilityLakh > 0 ? outcome.incomeBasedEligibilityLakh : outcome.offers?.[0]?.amountLakh;
   const propertyValue = a.propertyValue as number | undefined;
   let propertyCappedEligibilityLakh: number | undefined;
   if (propertyValue && financialEligibilityLakh !== undefined) {
@@ -1037,6 +1081,17 @@ export const homeLoanFlow: FlowDefinition = {
         await prisma.consentAudit.create({
           data: { conversationId: ctx.conversationId, decision: true, ipAddress: ctx.meta.ip, userAgent: ctx.meta.userAgent },
         });
+        // SANDBOX_TEST_MOBILE (config/sandbox.ts): direct instruction 2026-12-03 — "we dont ask the
+        // customer the otp at all even 000000" — a mock OTP code was still a real step the customer
+        // had to see and type; this skips BOTH otp steps outright by granting the identity session
+        // right here, the exact same way otpDedupe's own onAnswer would after a (mock) OTP success —
+        // triggerOtpDedupe/otpDedupe's own isApplicable guards (`!ctx.answers.finfinityAccessToken`)
+        // then naturally skip themselves, same mechanism a remembered identity token already uses to
+        // skip past mobile+OTP on a resumed session (see this step's own isApplicable comment).
+        if (isSandboxMobile(mobile)) {
+          const identity = await establishIdentitySession(ctx, mobile, SANDBOX_ACCESS_TOKEN, undefined, undefined);
+          return { finfinityAccessToken: SANDBOX_ACCESS_TOKEN, ...identity };
+        }
       },
     },
     // ---------- OTP #1: dedupe/identity OTP — verified BEFORE we know found vs not-found, since
@@ -1303,17 +1358,82 @@ export const homeLoanFlow: FlowDefinition = {
       id: 'panFetch',
       type: 'apiFetch',
       progressLabel: 'Verifying identity',
-      isApplicable: (ctx) => ctx.answers.dedupeFound === false && !ctx.answers.fullName,
+      isApplicable: (ctx) => ctx.answers.dedupeFound === false && !ctx.answers.fullName && !ctx.answers.panLookupFailed,
       botMessage: (ctx) => (ctx.answers.fullName ? `We found you as <strong>${escapeHtml(ctx.answers.name as string)}</strong>.` : null),
       input: () => ({ type: 'none' }),
       onAnswer: async (_parsed, ctx) => {
-        const identity = await panService.lookup(ctx.answers.pan as string, ctx.answers.finfinityAccessToken as string | undefined);
+        const result = await lookupPanOrFallback(ctx);
+        if ('panLookupFailed' in result) return { panLookupFailed: true };
+        const { identity } = result;
         const prefilledName = ctx.answers.prefilledName as string | undefined;
         const mismatch = Boolean(prefilledName && identity.name && !namesLooselyMatch(prefilledName, identity.name));
         // Only ever runs for dedupeFound === false (see isApplicable above), which is exactly the
         // case with no other way to avoid re-asking PAN for a different product within 10 minutes.
         void rememberProfile(ctx.answers.mobile as string, { pan: ctx.answers.pan as string, fullName: identity.name, dob: identity.dob, gender: identity.gender });
         return { name: identity.nameMasked, fullName: identity.name, dob: identity.dob, gender: identity.gender, nameMismatchPending: mismatch };
+      },
+    },
+    // ---------- manual fallback (not-found branch only) — only ever reached when getpandetail
+    // itself is down (panLookupFailed, see panFetch/panRetryFetch's onAnswer and
+    // lookupPanOrFallback's own doc comment above). Same two fields a successful lookup would have
+    // set (fullName/dob), fed through the exact same downstream path either way. ----------
+    {
+      id: 'panManualName',
+      type: 'text',
+      progressLabel: 'About you',
+      isApplicable: (ctx) => ctx.answers.dedupeFound === false && ctx.answers.panLookupFailed === true && !ctx.answers.fullName,
+      botMessage: () => "We're having trouble looking that up automatically — what's your full name, exactly as it appears on your PAN card?",
+      input: () => ({ type: 'text', placeholder: 'Full name' }),
+      validate: (value) => {
+        const v = (value || '').trim();
+        if (v.length < 2) return { ok: false, error: 'Please enter your full name.' };
+        return { ok: true, parsed: v };
+      },
+      onAnswer: async (parsed) => ({ fullName: parsed as string, name: maskName(parsed as string) }),
+    },
+    {
+      id: 'panManualDob',
+      type: 'text',
+      progressLabel: 'About you',
+      isApplicable: (ctx) => ctx.answers.dedupeFound === false && ctx.answers.panLookupFailed === true && Boolean(ctx.answers.fullName) && !ctx.answers.dob,
+      botMessage: () => "And what's your date of birth?",
+      hint: () => 'DD/MM/YYYY',
+      input: () => ({ type: 'text', placeholder: 'e.g. 15/06/1988' }),
+      validate: (value) => {
+        const v = (value || '').trim();
+        const match = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(v);
+        if (!match) return { ok: false, error: "Enter your date of birth as DD/MM/YYYY." };
+        const [, day, month, year] = match;
+        const iso = `${year}-${month}-${day}`;
+        const parsedDate = new Date(iso);
+        if (Number.isNaN(parsedDate.getTime()) || parsedDate > new Date()) return { ok: false, error: "That date doesn't look right — check it and try again." };
+        return { ok: true, parsed: iso };
+      },
+      onAnswer: async (parsed, ctx) => {
+        const prefilledName = ctx.answers.prefilledName as string | undefined;
+        const fullName = ctx.answers.fullName as string;
+        const mismatch = Boolean(prefilledName && fullName && !namesLooselyMatch(prefilledName, fullName));
+        void rememberProfile(ctx.answers.mobile as string, { pan: ctx.answers.pan as string, fullName, dob: parsed as string });
+        return { dob: parsed as string, nameMismatchPending: mismatch };
+      },
+    },
+    // ---------- manual fallback gender (not-found branch only) — a successful getpandetail already
+    // returns gender (see pan.service.ts's PanIdentity), so this only fires when it failed and the
+    // customer is filling in panManualName/panManualDob above too. Needed so setpandetail (right
+    // after panDuplicateCheck below) has a genderId to send — without it the customer can finish
+    // manual entry and still get stuck later at the bureau step with "PAN data not found" (the real
+    // 2026-12-07 incident this whole manual-fallback-to-setpandetail chain was built to close).
+    {
+      id: 'panManualGender',
+      type: 'choice',
+      progressLabel: 'About you',
+      isApplicable: (ctx) => ctx.answers.dedupeFound === false && ctx.answers.panLookupFailed === true && Boolean(ctx.answers.fullName) && Boolean(ctx.answers.dob) && !ctx.answers.gender,
+      botMessage: () => "What's your gender?",
+      input: () => ({ type: 'choice', options: ['Male', 'Female', 'Other'], layout: 'row' }),
+      validate: (value, ctx) => validateChoice(ctx, 'panManualGender', ['Male', 'Female', 'Other'], value, 'Is that male, female, or other?'),
+      onAnswer: async (parsed, ctx) => {
+        void rememberProfile(ctx.answers.mobile as string, { gender: parsed as string });
+        return { gender: parsed as string };
       },
     },
     // ---------- SDK name-prefill mismatch guard (not-found branch only) — only ever fires when a
@@ -1355,6 +1475,23 @@ export const homeLoanFlow: FlowDefinition = {
           // No collision — safe to let a different product skip this exact check too within the
           // remembered-profile window, rather than re-running a real API call for the same PAN.
           void rememberProfile(ctx.answers.mobile as string, { panDuplicateChecked: true });
+          // getpandetail failing earlier (panLookupFailed) means Bitsflow never got a chance to
+          // create this PAN's record the normal way — without this, updatebureau later fails with
+          // "PAN data not found" no matter how many times it's retried (the real 2026-12-07
+          // incident). Fire-and-forget: setDetail never throws (see pan.service.ts), and even if
+          // Bitsflow rejects it, updatebureau is no worse off than before this existed.
+          if (ctx.answers.panLookupFailed === true) {
+            const genderId = genderIdFor(ctx.answers.gender as string);
+            if (genderId !== undefined) {
+              void panService.setDetail({
+                pan: ctx.answers.pan as string,
+                name: ctx.answers.fullName as string,
+                dobIso: ctx.answers.dob as string,
+                genderId,
+                token: ctx.answers.finfinityAccessToken as string | undefined,
+              });
+            }
+          }
           return { panDuplicateChecked: true };
         }
         return { panDuplicateChecked: true, duplicatePending: true, duplicateField: 'PAN', duplicateMatch: match };
@@ -1452,17 +1589,23 @@ export const homeLoanFlow: FlowDefinition = {
         if (!/^[A-Z]{5}\d{4}[A-Z]$/.test(v)) return { ok: false, error: 'Enter a valid PAN, e.g. ABCDE1234F.' };
         return { ok: true, parsed: v };
       },
-      onAnswer: async (parsed) => ({ pan: parsed, duplicatePending: false }),
+      // fullName/dob/panLookupFailed reset here — a different PAN means a genuinely different
+      // identity to look up fresh, not whatever the FIRST (collided) PAN's lookup already set; same
+      // reasoning if that first lookup itself had already fallen back to manual entry (see
+      // lookupPanOrFallback's own doc comment).
+      onAnswer: async (parsed) => ({ pan: parsed, duplicatePending: false, fullName: undefined, dob: undefined, panLookupFailed: false }),
     },
     {
       id: 'panRetryFetch',
       type: 'apiFetch',
       progressLabel: 'Verifying identity',
-      isApplicable: (ctx) => ctx.answers.duplicateField === 'PAN' && ctx.answers.panDuplicateChoice === 'Enter a different PAN',
+      isApplicable: (ctx) => ctx.answers.duplicateField === 'PAN' && ctx.answers.panDuplicateChoice === 'Enter a different PAN' && !ctx.answers.fullName && !ctx.answers.panLookupFailed,
       botMessage: (ctx) => (ctx.answers.fullName ? `We found you as <strong>${escapeHtml(ctx.answers.name as string)}</strong>.` : null),
       input: () => ({ type: 'none' }),
       onAnswer: async (_parsed, ctx) => {
-        const identity = await panService.lookup(ctx.answers.pan as string, ctx.answers.finfinityAccessToken as string | undefined);
+        const result = await lookupPanOrFallback(ctx);
+        if ('panLookupFailed' in result) return { panLookupFailed: true };
+        const { identity } = result;
         // Same name-mismatch re-check as panFetch — a retry PAN can mismatch the partner's prefilled
         // name too, and panNameMismatchChoice's own isApplicable doesn't care which fetch step set
         // the flag, so re-setting it here routes straight back into the same choice step.

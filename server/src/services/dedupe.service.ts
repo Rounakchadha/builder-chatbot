@@ -1,4 +1,5 @@
 import { env } from '../config/env';
+import { isSandboxMobile, isSandboxPan } from '../config/sandbox';
 import { decryptPii, encryptPii, hmacLookup, maskMobile, maskPan } from '../lib/crypto';
 import { logger } from '../lib/logger';
 import { prisma } from '../lib/prisma';
@@ -329,4 +330,24 @@ class RealDedupeService implements DedupeService {
   }
 }
 
-export const dedupeService: DedupeService = env.FINFINITY_API_BASE_URL ? new RealDedupeService() : new MockDedupeService();
+const configuredDedupeService: DedupeService = env.FINFINITY_API_BASE_URL ? new RealDedupeService() : new MockDedupeService();
+const sandboxDedupeService: DedupeService = new MockDedupeService();
+
+/** Same per-call sandbox routing as pan.service.ts/bureau.service.ts — a SANDBOX_TEST_MOBILE/PAN
+ * customer (see config/sandbox.ts) never hits the real backend for ANYTHING, including dedupe.
+ * Bug fixed 2026-12-03: dedupe was the one service in this chain that was never actually gated —
+ * PAN lookup and the bureau pull were already mocked for a sandbox identity, but `check`/`matchBy`
+ * still called the real searchcustomer API, which needs a real access token from a real OTP verify
+ * — one that never exists for a sandbox identity (its OTP is mocked, so there's no real token to
+ * send). Invisible on UAT (searchcustomer doesn't require auth there), but a hard 401 on prod (which
+ * does) — the "always-safe reviewer identity" feature was broken on prod the whole time, caught
+ * only when wiring in a second sandbox identity (CIS's own reviewer) and testing it live. */
+export const dedupeService: DedupeService = {
+  check: (mobile, token) => (isSandboxMobile(mobile) ? sandboxDedupeService.check(mobile, token) : configuredDedupeService.check(mobile, token)),
+  updateCustomer: (remoteCustomerId, update, token) =>
+    remoteCustomerId === undefined
+      ? sandboxDedupeService.updateCustomer(remoteCustomerId, update, token)
+      : configuredDedupeService.updateCustomer(remoteCustomerId, update, token),
+  matchBy: (field, value, token) =>
+    (field === 'pan' && isSandboxPan(value)) ? sandboxDedupeService.matchBy(field, value, token) : configuredDedupeService.matchBy(field, value, token),
+};

@@ -1,815 +1,1104 @@
 @import "tailwindcss";
 
-/* Theme tokens (2026-10-23): --lc-theme-* is the PUBLIC surface a host page can set (via
- * ChatWidgetOptions.theme / data-theme — see app.ts) to re-skin the widget without ever touching
- * this file again per site. These are deliberately NOT the same names as the --lc-x tokens the rest
- * of this file actually consumes below — `--lc-bg: var(--lc-bg, ...)` (same name both sides) is
- * invalid CSS: a custom property that references itself, even inside a var() fallback, is treated
- * as a cycle and computes to nothing at all, silently breaking every color that depended on it
- * (caught before shipping, via a computed-style check). A distinct "public input" name avoids that
- * entirely. A host that sets nothing gets pixel-identical output to before this existed — every
- * --lc-theme-* fallback below is the exact literal this file always used. */
+/* Theme tokens: --lc-theme-* is the PUBLIC surface a host page can set to re-skin the widget
+ * without modifying this file. All defaults match Finfinity Chatbot v3. */
 .lc-root {
-  --lc-bg: var(--lc-theme-bg, #0A0F0D);
-  --lc-panel: var(--lc-theme-panel, #121916);
-  --lc-panel-raised: var(--lc-theme-panel-raised, #16201C);
-  --lc-line: rgba(255, 255, 255, 0.08);
-  --lc-ink: var(--lc-theme-ink, #F2F7F5);
-  --lc-ink-soft: #8DA69C;
-  --lc-ink-faint: #5B7069;
+  --lc-bg: var(--lc-theme-bg, #101E1E);
+  --lc-panel: var(--lc-theme-panel, #0D2621);
+  --lc-panel-raised: var(--lc-theme-panel-raised, #12332C);
+  --lc-line: rgba(255, 255, 255, 0.12);
+  --lc-ink: var(--lc-theme-ink, #FFFFFF);
+  --lc-ink-soft: #A9B6B3;
+  --lc-ink-faint: #7E918D;
   --lc-primary: var(--lc-theme-primary, #25F0C0);
-  --lc-primary-dim: var(--lc-theme-primary-dim, #1BC79F);
-  --lc-primary-ink: var(--lc-theme-primary-ink, #08130F);
-  /* Derived from --lc-primary via color-mix rather than their own fixed literal, so a host that
-   * only sets --lc-theme-primary gets a visually consistent set of soft/glow tints to match — not
-   * left stuck on the default teal's tints while every solid accent element retints. color-mix with
-   * "transparent" on the other side is exactly equivalent to this color at that alpha (CSS Color 4's
-   * premultiplied-alpha interpolation), so the untouched default renders byte-identical to the
-   * literal rgba() values this replaced. */
+  --lc-primary-dim: var(--lc-theme-primary-dim, #22DAAF);
+  --lc-primary-ink: var(--lc-theme-primary-ink, #0A3E31);
   --lc-line-strong: color-mix(in srgb, var(--lc-primary) 35%, transparent);
-  --lc-primary-soft: color-mix(in srgb, var(--lc-primary) 12%, transparent);
-  --lc-primary-soft-strong: color-mix(in srgb, var(--lc-primary) 20%, transparent);
-  --lc-user-bubble: var(--lc-theme-user-bubble, #13322A);
-  --lc-good: #34D399;
+  --lc-primary-soft: color-mix(in srgb, var(--lc-primary) 14%, transparent);
+  --lc-primary-soft-strong: color-mix(in srgb, var(--lc-primary) 22%, transparent);
+  --lc-user-bubble: var(--lc-theme-user-bubble, rgba(4, 16, 12, 0.42));
+  --lc-good: #25F0C0;
+  --lc-amber: #F5C26B;
   --lc-bad: #F87171;
   --lc-bad-soft: rgba(248, 113, 113, 0.12);
-  /* Was 'Inter' loaded from Google Fonts (security-review finding, 2026-10-23) — that injected a
-     <link> into the HOST page's <head> on every load, leaking every visitor's IP to Google and
-     breaking any host site with a strict Content-Security-Policy. System font stack by default now
-     — a host that wants its own brand font supplies it (and, if it's a web font, its own already-
-     loaded @font-face) via --lc-theme-font, same as every other token here. */
-  --lc-font-display: var(--lc-theme-font, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif);
-  --lc-font-body: var(--lc-theme-font, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif);
+  --lc-font-display: var(--lc-theme-font, 'Figtree', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif);
+  --lc-font-body: var(--lc-theme-font, 'Figtree', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif);
   font-family: var(--lc-font-body);
   color: var(--lc-ink);
-  --lc-shadow-lg: 0 24px 60px -16px rgba(0, 0, 0, 0.6), 0 4px 16px rgba(0, 0, 0, 0.3);
+  --lc-shadow-lg: 0 24px 64px -16px rgba(0, 0, 0, 0.65), 0 6px 20px rgba(0, 0, 0, 0.35);
   --lc-shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.25);
-  --lc-glow: 0 0 0 1px var(--lc-line-strong), 0 8px 24px -8px color-mix(in srgb, var(--lc-primary) 25%, transparent);
 }
-.lc-root *{ box-sizing: border-box; }
-.lc-root ::selection{ background: var(--lc-primary-soft-strong); color: var(--lc-ink); }
+.lc-root * { box-sizing: border-box; }
+.lc-root ::selection { background: var(--lc-primary-soft-strong); color: var(--lc-ink); }
 
-/* ---------- launcher ---------- */
-.lc-launcher{
-  /* Position is themeable the same way colors are (2026-10-23) — a host page that already has its
-   * own floating action button in the default bottom-right corner (see hideLauncher in app.ts for
-   * the alternative of suppressing this button entirely and opening the panel from the host's own
-   * button instead) can instead just move this one over via --lc-launcher-bottom/-right/-left,
-   * without touching this file. Defaults below are pixel-identical to before this existed. */
+/* ---------- launcher (A1) ---------- */
+.lc-launcher {
   position: fixed;
   bottom: var(--lc-launcher-bottom, 26px);
   right: var(--lc-launcher-right, 26px);
   left: var(--lc-launcher-left, auto);
   z-index: 999999;
-  width: 56px; height: 56px; border-radius: 50%;
-  background: #0D1512;
-  border: 1px solid var(--lc-line-strong); cursor: pointer;
+  width: 58px; height: 58px; border-radius: 50%;
+  background: linear-gradient(180deg, #B0E7E3 0%, #00584E 100%);
+  border: 2px solid var(--lc-primary); cursor: pointer;
   display: flex; align-items: center; justify-content: center;
-  box-shadow: var(--lc-shadow-lg);
-  transition: transform .25s cubic-bezier(.34,1.56,.64,1), box-shadow .25s ease, background .15s ease;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45), 0 0 18px rgba(37, 240, 192, 0.38);
+  transition: transform .25s cubic-bezier(.34,1.56,.64,1), box-shadow .25s ease;
 }
-.lc-launcher:hover{ background: #101B17; }
-.lc-launcher::before{
+.lc-launcher::before {
   content: ''; position: absolute; inset: -6px; border-radius: 50%;
   border: 1.5px solid var(--lc-primary); opacity: 0;
   animation: lc-launcher-ring 2.6s ease-out infinite;
 }
-@keyframes lc-launcher-ring{
-  0% { opacity: .35; transform: scale(.92); }
-  100% { opacity: 0; transform: scale(1.35); }
+@keyframes lc-launcher-ring {
+  0% { opacity: .4; transform: scale(.92); }
+  100% { opacity: 0; transform: scale(1.32); }
 }
-/* Bug fixed 2026-12-01 (direct request: "the widget circle still visible when the bot window
-   opens") — this used to hide the launcher entirely whenever the panel opened. Redundant in genuine
-   full-screen mode anyway (the panel's own z-index:999999 already covers a same-stacking-level
-   sibling with no explicit z-index of its own, regardless of DOM order), and actively wrong once a
-   host docks the panel as a small popup — the launcher sits right next to it and should stay
-   visible, same as any normal chat widget. The rotated icon (.lc-launcher-open below) is what
-   signals "open" now, not disappearing. */
-.lc-launcher:hover{ transform: scale(1.06); }
-.lc-launcher:active{ transform: scale(.97); }
-.lc-launcher svg{ width: 24px; height: 24px; stroke: var(--lc-primary); transition: transform .3s ease; }
-@media (prefers-reduced-motion: reduce){
-  .lc-launcher::before{ animation: none; }
+.lc-launcher:hover { transform: scale(1.06); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5), 0 0 22px rgba(37, 240, 192, 0.52); }
+.lc-launcher:active { transform: scale(.97); }
+.lc-launcher svg { width: 24px; height: 24px; stroke: var(--lc-primary); }
+@media (prefers-reduced-motion: reduce) {
+  .lc-launcher::before { animation: none; }
 }
-
-/* Launcher face (2026-12-01, direct request: "pull the figma... widget face... add a text to the
-   widget too like check ur eligibility") — the avatar asset is downloaded from Figma and served as
-   a static file (test-page/assets/widget/launcher-avatar.png), fetched by absolute url against the
-   API base, same convention as the lender logos in resultCard.ts (never bundled/inlined).
-   2026-12-01 correction (direct request: "the women should stay it should not turn into a cross")
-   — stays visible at all times, open or closed; no more close-icon swap. */
-.lc-launcher-face{
+.lc-launcher-face {
   position: absolute; inset: 0; border-radius: 50%; overflow: hidden;
   display: flex;
 }
-.lc-launcher-avatar{ width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+.lc-launcher-avatar { width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
 
-/* Speech-bubble nudge beside the launcher — hidden once the panel is open (or the launcher itself
-   is hidden). Vertically centered against the launcher circle's midpoint (56px / 2 = 28px; 58px / 2
-   = 29px on mobile) via bottom + translateY(50%), so the bubble and its right-pointing tail align
-   dead-center with the avatar regardless of text height. The ::after tail spans the bubble's full
-   height (top:0; bottom:0) with the exact same vertical gradient and clip-path, so every pixel row
-   matches the pill's gradient seamlessly with zero color mismatch or visible interior overlap. */
-.lc-launcher-bubble{
+/* Speech-bubble nudge beside launcher */
+.lc-launcher-bubble {
   position: fixed;
-  bottom: calc(var(--lc-launcher-bottom, 26px) + 28px);
-  right: calc(var(--lc-launcher-right, 26px) + 56px + 14px);
+  bottom: calc(var(--lc-launcher-bottom, 26px) + 29px);
+  right: calc(var(--lc-launcher-right, 26px) + 58px + 14px);
   left: var(--lc-launcher-left, auto);
   z-index: 999999;
   max-width: min(240px, calc(100vw - 110px));
   min-height: 1.3em;
   white-space: nowrap;
-  background: linear-gradient(180deg, #CBECE4, #1FC8A0);
-  color: #0A1C17;
+  background: linear-gradient(180deg, #44FFDF, #25F0C0);
+  color: #061A14;
   font-family: var(--lc-font-display);
   font-weight: 600;
   font-size: 13.5px;
   line-height: 1.3;
   padding: 10px 16px;
-  border-radius: 18px;
+  border-radius: 999px;
   cursor: pointer;
   user-select: none;
   transform: translateY(50%);
-  filter: drop-shadow(0 4px 12px rgba(0, 0, 0, .35));
+  filter: drop-shadow(0 6px 14px rgba(37, 240, 192, 0.35));
   transition: opacity .2s ease, transform .2s ease;
 }
-.lc-launcher-bubble::after{
+.lc-launcher-bubble::after {
   content: '';
   position: absolute;
   top: 0; bottom: 0; right: -7px;
   width: 10px;
-  background: linear-gradient(180deg, #CBECE4, #1FC8A0);
+  background: linear-gradient(180deg, #44FFDF, #25F0C0);
   clip-path: polygon(0 calc(50% - 7px), 100% 50%, 0 calc(50% + 7px));
   pointer-events: none;
 }
-.lc-launcher-bubble-cursor{
+.lc-launcher-bubble-cursor {
   display: inline-block; width: 2px; height: 1em; margin-left: 2px;
-  background: #0A1C17; vertical-align: -0.15em;
+  background: #061A14; vertical-align: -0.15em;
   animation: lc-bubble-cursor-blink 1s step-end infinite;
 }
-@keyframes lc-bubble-cursor-blink{ 50%{ opacity: 0; } }
-.lc-launcher.lc-launcher-open ~ .lc-launcher-bubble{ opacity: 0; transform: translateY(50%) translateX(6px) scale(.95); pointer-events: none; }
-/* 30s-on/30s-off nudge cycle (direct request: "the bubble should vanish after 30 seconds and
-   should reappear after 30 seconds") — toggled by app.ts's startBubbleCycle, not CSS alone, since
-   a pure CSS animation can't be paused/resumed cleanly against the panel-open override above. */
-.lc-launcher-bubble.lc-launcher-bubble-faded{ opacity: 0; pointer-events: none; }
-@media (max-width: 640px){
-  .lc-launcher-bubble{
+@keyframes lc-bubble-cursor-blink { 50% { opacity: 0; } }
+.lc-launcher.lc-launcher-open ~ .lc-launcher-bubble { opacity: 0; transform: translateY(50%) translateX(6px) scale(.95); pointer-events: none; }
+.lc-launcher-bubble.lc-launcher-bubble-faded { opacity: 0; pointer-events: none; }
+
+@media (max-width: 640px) {
+  .lc-launcher-bubble {
     bottom: calc(var(--lc-launcher-bottom-mobile, 16px) + 29px);
     right: calc(var(--lc-launcher-right-mobile, 16px) + 58px + 14px);
     font-size: 13px;
     padding: 9px 14px;
     white-space: normal;
   }
-  /* Launcher circle hidden once the panel is open on mobile only (direct request: "in mobile since
-     the chatbot opens in full screen once the window opens the widget circle should vanish") — on
-     desktop the popup panel sits beside the circle and both stay visible together (see the
-     2026-12-01 note on .lc-launcher-face above); on a real phone the panel covers the whole screen,
-     so the circle underneath serves no purpose and just floats on top of the close button. */
-  .lc-launcher.lc-launcher-open{ display: none; }
+  .lc-launcher.lc-launcher-open { display: none; }
 }
 
-/* ---------- panel ----------
-   Full-screen by default — still true for every existing embed that sets none of the variables
-   below, unchanged.
-   --lc-panel-max-width (2026-10-23, additive): a host whose OWN layout is a centered, mobile-width
-   column on desktop (e.g. a phone-simulating app shell) can cap and center the panel to match that
-   same column instead of it covering their whole browser viewport.
-   --lc-panel-max-height / --lc-panel-top/-right/-bottom/-left (2026-12-01, additive — direct
-   request: "it should be on the side like a popup chatbot... a small window should open, not full
-   screen"). FIRST VERSION of this (same day) used inset:0 plus margin-top/-right/-bottom/-left,
-   mirroring the horizontal auto-margin centering trick vertically too — confirmed live that this
-   does NOT reliably work: margin-left/-right:auto reliably centers a width-auto fixed box (standard,
-   universally supported), but margin-top/-bottom:auto with height:auto does not behave the same way
-   cross-browser (the vertical "auto margin absorbs space" case needs a definite height to split
-   around, which max-height alone doesn't reliably provide) — it stayed pinned to the top instead of
-   moving down. Replaced with real top/right/bottom/left position offsets instead of margins: this is
-   the same mechanism every ordinary `position:fixed` floating element already uses (e.g. this
-   widget's own launcher button, bottom/right only, no margin trick needed) and has no such ambiguity
-   — set `auto` on the sides you don't want pinned, a real pixel value on the ones you do, and the
-   browser computes the box's position from its own rendered size with no special-casing needed.
-   Defaults (all four at 0) reproduce the exact full-viewport box this always had, so nothing changes
-   for any embed that doesn't set these. */
-.lc-panel{
-  /* Establishes a size container (2026-10-23) so the mobile/desktop breakpoints below key off
-   * THIS element's own rendered width, not the browser window's — needed because of
-   * --lc-panel-max-width above: a host that confines this panel to e.g. 520px on a wide desktop
-   * window was still getting the DESKTOP sidebar layout crammed into that narrow space, since a
-   * normal `@media` query only ever sees the real viewport width, never a constrained ancestor's
-   * width (caught live in the BRE integration, 2026-10-23). See the @container rules replacing the
-   * old @media ones further down this file. */
+/* ---------- panel shell (Chat v3/Background) ---------- */
+.lc-panel {
   container-type: inline-size;
   container-name: lc-panel;
   position: fixed;
-  /* Defaults changed 2026-12-01 (direct request: "it should be on the side like a popup chatbot...
-   * a small window should open, not full screen") from full-screen (0/0/0/0, none/none, no radius/
-   * shadow) to a docked bottom-right popup — this is Finfinity's OWN widget on Finfinity's OWN
-   * sites, so the popup look is now what you get with zero config, not something a host has to
-   * request via data-theme. Mobile still forces genuinely full-screen regardless (see the
-   * @media (max-width:640px) override below) — a 400x640 popup makes no sense on a phone screen. */
   top: var(--lc-panel-top, auto);
   right: var(--lc-panel-right, 24px);
-  bottom: var(--lc-panel-bottom, 80px);
+  bottom: var(--lc-panel-bottom, 96px);
   left: var(--lc-panel-left, auto);
   z-index: 999999;
-  /* Bug fixed 2026-12-01 (confirmed live: the whole panel went invisible) — width/height:auto only
-   * fills the available space when ALL FOUR insets are non-auto (the full-screen case, where the
-   * browser just fills the gap between all 4 pinned edges). The moment exactly one inset per axis is
-   * 'auto' (this popup's top/left), width/height:auto switches to a completely different algorithm —
-   * "shrink-to-fit" based on the element's own content — which does NOT reliably expand up to
-   * max-width/max-height the way it would if you just capped a naturally-stretching box; for a flex
-   * column whose children themselves defer width/height back to their parent, this can collapse the
-   * whole panel down to near nothing. An explicit width/height (not auto) sidesteps the ambiguity
-   * entirely — max-width/max-height kept alongside as a safety cap, redundant but harmless. */
-  width: var(--lc-panel-width, 400px);
-  height: var(--lc-panel-height, 640px);
-  max-width: var(--lc-panel-max-width, 400px);
-  max-height: var(--lc-panel-max-height, 640px);
-  /* Figma Frame 2147233496 emerald-teal canvas: dot-matrix overlay + top-right & left ambient
-     emerald glows over a deep dark-teal gradient base. */
-  background-color: #06241E;
+  width: var(--lc-panel-width, 412px);
+  height: var(--lc-panel-height, 660px);
+  max-width: var(--lc-panel-max-width, 412px);
+  max-height: var(--lc-panel-max-height, calc(100vh - 116px));
+  /* Exact Chat v3/Background: #101E1E base + upper-right teal radial wash + dot grid + mint sheen + top/bottom dark vignettes */
+  background-color: #101E1E;
   background-image:
-    radial-gradient(rgba(255, 255, 255, 0.085) 1px, transparent 1px),
-    radial-gradient(circle at 92% 4%, rgba(34, 218, 175, 0.34) 0%, rgba(16, 120, 98, 0.16) 34%, transparent 62%),
-    radial-gradient(circle at 4% 28%, rgba(81, 243, 205, 0.18) 0%, transparent 32%),
-    linear-gradient(180deg, #0D4B3F 0%, #062721 48%, #072F27 100%);
-  background-size: 7px 7px, 100% 100%, 100% 100%, 100% 100%;
-  border-radius: var(--lc-panel-radius, 24px);
-  box-shadow: var(--lc-panel-shadow, 0 24px 60px rgba(0, 0, 0, .55));
+    linear-gradient(180deg, rgba(6, 19, 15, 0.48) 0%, transparent 28%),
+    linear-gradient(0deg, rgba(4, 16, 12, 0.66) 0%, transparent 44%),
+    radial-gradient(rgba(255, 255, 255, 0.065) 1px, transparent 1px),
+    radial-gradient(ellipse 68% 45% at 96% 4%, rgba(37, 240, 192, 0.28) 0%, rgba(29, 179, 167, 0.14) 42%, transparent 72%),
+    radial-gradient(circle at 86% 24%, rgba(138, 228, 221, 0.34) 0%, rgba(83, 203, 194, 0.28) 26%, rgba(29, 179, 167, 0.22) 44%, rgba(11, 64, 60, 0.40) 84%, transparent 100%);
+  background-size: 100% 100%, 100% 100%, 7px 7px, 100% 100%, 100% 100%;
+  border-radius: var(--lc-panel-radius, 28px);
+  box-shadow: var(--lc-panel-shadow, 0 28px 68px rgba(0, 0, 0, .6));
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  overscroll-behavior: contain;
+  border: 1px solid rgba(95, 245, 210, 0.28);
   opacity: 0;
-  transform: scale(.99);
+  transform: scale(.985) translateY(6px);
   visibility: hidden;
   pointer-events: none;
-  transition: opacity .2s ease, transform .2s cubic-bezier(.2,.8,.3,1), visibility 0s linear .2s;
+  transition: opacity .2s ease, transform .22s cubic-bezier(.2,.8,.3,1), visibility 0s linear .2s;
 }
-.lc-panel.lc-open{
+.lc-panel.lc-open {
   opacity: 1;
-  transform: scale(1);
+  transform: scale(1) translateY(0);
   visibility: visible;
   pointer-events: auto;
   transition: opacity .22s ease, transform .22s cubic-bezier(.2,.8,.3,1), visibility 0s;
 }
-.lc-panel .lc-close svg{ width: 14px; height: 14px; }
 
-.lc-content-row{ flex:1; display:flex; min-height:0; }
+.lc-content-row { flex: 1; display: flex; min-height: 0; }
 
-/* Floating frosted-glass header card (Figma Frame 2147233503) — inset inside the emerald canvas
- * with logo + white circular action buttons on row 1, mint label + step count on row 2, and a
- * split mint/gray 4px progress bar on row 3. */
-.lc-masthead{
+/* ---------- Top bar (Chat v3/Top bar — Option A, borderless on teal canvas) ---------- */
+.lc-masthead {
   flex-shrink: 0;
-  margin: 14px 14px 2px;
-  padding: 14px 16px;
-  background: linear-gradient(135deg, rgba(188, 198, 194, 0.34) 0%, rgba(140, 154, 150, 0.24) 100%);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  border: 1px solid rgba(255, 255, 255, 0.30);
-  border-radius: 22px;
+  padding: 20px 22px 10px;
+  background: transparent;
   position: relative;
   z-index: 2;
 }
-.lc-masthead-top{
-  display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;
-  padding: 0;
+.lc-masthead-top {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
 }
-.lc-masthead-left{ display:flex; align-items:center; gap:12px; min-width:0; }
-.lc-masthead-right{ display:flex; align-items:center; gap:8px; flex-shrink:0; }
-.lc-logo{ display:flex; align-items:center; flex-shrink:0; }
-.lc-logo svg{ height:30px; width:auto; display:block; }
-.lc-masthead-divider{ width:1px; align-self:stretch; background: rgba(255, 255, 255, 0.22); flex-shrink:0; }
-.lc-masthead h1{ font-family: var(--lc-font-display); font-size:14px; font-weight:600; margin:0; color: #FFFFFF; letter-spacing:.1px; }
-.lc-masthead p{ margin:2px 0 0; font-size:11px; color: rgba(255, 255, 255, 0.72); }
+.lc-masthead-left { display: flex; align-items: center; gap: 10px; min-width: 0; order: 0; }
+.lc-masthead-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; order: 1; }
+.lc-logo { display: flex; align-items: center; flex-shrink: 0; }
+.lc-logo svg { height: 26px; width: auto; display: block; }
+.lc-masthead-divider, .lc-masthead h1, .lc-masthead p { display: none; }
 
-/* Crisp white circular icon buttons matching Figma Frame 2147233494 (28px circles, dark strokes) */
-.lc-start-over, .lc-close{
-  width: 28px; height: 28px; padding: 0; margin: 0;
-  border-radius: 50%; border: none;
-  background: #FFFFFF; color: #1A2421;
+/* Subtle dark translucent 32px circular icon buttons (Figma Chat v3/Top bar) */
+.lc-start-over, .lc-close, .lc-sidebar-toggle {
+  width: 32px; height: 32px; padding: 0; margin: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(4, 16, 12, 0.36);
+  color: #E7EEED;
   display: inline-flex; align-items: center; justify-content: center;
   cursor: pointer; flex-shrink: 0;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16);
-  transition: transform .14s ease, background .15s ease, box-shadow .15s ease;
+  transition: transform .14s ease, background .15s ease, border-color .15s ease, color .15s ease;
 }
-.lc-start-over span{ display: none; }
-.lc-start-over svg, .lc-close svg{ width: 14px; height: 14px; stroke: #1A2421; stroke-width: 2.1; flex-shrink: 0; }
-.lc-start-over:hover, .lc-close:hover{ background: #ECFFF9; transform: translateY(-1px); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.24); }
-.lc-start-over:active, .lc-close:active{ transform: translateY(0); }
+.lc-start-over span { display: none; }
+.lc-start-over svg, .lc-close svg, .lc-sidebar-toggle svg {
+  width: 15px; height: 15px; stroke: currentColor; stroke-width: 1.9; flex-shrink: 0;
+}
+.lc-start-over:hover, .lc-close:hover, .lc-sidebar-toggle:hover {
+  background: rgba(37, 240, 192, 0.16);
+  border-color: rgba(37, 240, 192, 0.48);
+  color: #25F0C0;
+  transform: translateY(-1px);
+}
+.lc-start-over:active, .lc-close:active, .lc-sidebar-toggle:active { transform: translateY(0); }
 
-/* ---------- progress inside the floating header card ---------- */
-.lc-progress-wrap{ flex: 1 0 100%; width: 100%; margin-top: 12px; display: flex; flex-direction: column; }
-.lc-progress-label{ display:flex; align-items:baseline; justify-content:space-between; gap:8px; margin-bottom:8px; white-space:nowrap; }
-.lc-progress-step{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color: #51F3CD; font-size: 15px; font-weight: 600; letter-spacing: -0.1px; }
-.lc-progress-pct{ color: #DCDCDC; font-size: 12px; font-weight: 600; margin-left: auto; flex-shrink: 0; }
-.lc-progress-track{ display: flex; align-items: center; height: 4px; width: 100%; border-radius: 99px; overflow: hidden; gap: 0; }
-.lc-progress-track.lc-progress-partial{ gap: 6px; }
-.lc-progress-fill{ height: 100%; background: #25F0C0; border-radius: 99px; transition: width .5s cubic-bezier(.3,.8,.4,1); width: 0%; flex-shrink: 0; }
-.lc-progress-rest{ height: 100%; flex: 1 1 0%; min-width: 0; background: rgba(220, 220, 220, 0.62); border-radius: 99px; }
+/* Stage label + step counter + sleek 3px progress bar */
+.lc-progress-wrap {
+  order: 2; flex: 1 0 100%; width: 100%; margin-top: 12px;
+  display: flex; flex-direction: column; gap: 8px;
+}
+.lc-panel.lc-welcome-mode .lc-progress-wrap { display: none; }
+.lc-progress-label { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; white-space: nowrap; }
+.lc-progress-step { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #25F0C0; font-size: 15px; font-weight: 600; line-height: 20px; }
+.lc-progress-pct { color: #BBC4C2; font-size: 12.5px; font-weight: 400; line-height: 16px; margin-left: auto; flex-shrink: 0; }
+.lc-progress-track {
+  position: relative; height: 3px; width: 100%;
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 3px; overflow: hidden;
+}
+.lc-progress-fill {
+  height: 100%; background: #25F0C0; border-radius: 3px;
+  transition: width .5s cubic-bezier(.3,.8,.4,1); width: 0%;
+}
 
 /* ---------- body / chat log ---------- */
-.lc-body{ flex:1; display:flex; flex-direction:column; min-height:0; overflow-y:auto; scroll-behavior:smooth; padding: 14px 16px 16px; max-width: 1180px; margin: 0 auto; min-width: 0; width: 100%; background: transparent; }
-.lc-body::-webkit-scrollbar{ width:5px; }
-.lc-body::-webkit-scrollbar-thumb{ background: rgba(255, 255, 255, 0.16); border-radius:99px; }
-.lc-body::-webkit-scrollbar-track{ background: transparent; }
+.lc-body {
+  flex: 1; display: flex; flex-direction: column; min-height: 0;
+  overflow-y: auto; overscroll-behavior: contain; scroll-behavior: smooth;
+  padding: 12px 22px 18px;
+  max-width: 1180px; margin: 0 auto; min-width: 0; width: 100%;
+  background: transparent;
+}
+.lc-body::-webkit-scrollbar { width: 5px; }
+.lc-body::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.16); border-radius: 99px; }
+.lc-body::-webkit-scrollbar-track { background: transparent; }
 
-/* ---------- live profile sidebar ----------
-   Desktop: permanently docked in the flex row, as before. Mobile / popup (max-width:900px):
-   becomes a slide-in drawer, opened via .lc-sidebar-toggle (in the masthead) and closed via
-   .lc-sidebar-close (its own header) or tapping .lc-sidebar-backdrop. */
-.lc-sidebar{
-  width: 292px; flex-shrink:0; border-left:1px solid rgba(255, 255, 255, 0.12); padding: 14px 12px 12px;
-  overflow-y:auto; background: linear-gradient(180deg, #0A2E27 0%, #051915 100%);
+.lc-chat-log {
+  flex: none;
+  margin-top: auto;
+  display: flex; flex-direction: column; gap: 14px;
+  padding: 6px 0 8px;
 }
-.lc-sidebar-toggle, .lc-sidebar-close, .lc-sidebar-backdrop{ display:none; }
-.lc-sidebar-header{ margin-bottom:10px; padding-bottom:9px; border-bottom: 1px solid rgba(255, 255, 255, 0.10); display:flex; align-items:flex-start; justify-content:space-between; gap:10px; }
-.lc-sidebar-title{ font-size:10.5px; font-weight:700; text-transform:uppercase; letter-spacing:.08em; color:#51F3CD; display:flex; align-items:center; gap:6px; }
-.lc-sidebar-title::before{ content:''; width:6px; height:6px; border-radius:50%; background: #25F0C0; box-shadow: 0 0 6px rgba(37,240,192,.8); flex-shrink:0; }
-.lc-sidebar-subtitle{ font-size:10px; color:rgba(220, 232, 228, 0.6); margin-top:3px; line-height:1.35; }
-.lc-sidebar-empty{ font-size:11.5px; color:#B7CFC8; line-height:1.5; padding: 12px; background: rgba(0, 0, 0, 0.28); border: 1px dashed rgba(255, 255, 255, 0.16); border-radius:10px; }
-.lc-sidebar-field{
-  margin-bottom:6px; animation: lc-rise-in .25s ease both;
-  padding: 7px 9px; background: rgba(0, 0, 0, 0.28); border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius:10px; position: relative; overflow: hidden;
-  transition: border-color .18s ease, background .18s ease, transform .12s ease, box-shadow .18s ease;
-}
-.lc-sidebar-field::before{
-  content:''; position:absolute; left:0; top:0; bottom:0; width:2px;
-  background: linear-gradient(180deg, #25F0C0, transparent);
-  opacity:.7; transition: opacity .18s ease;
-}
-.lc-sidebar-field:hover{ background: rgba(0, 0, 0, 0.38); border-color: rgba(81, 243, 205, 0.35); transform: translateX(1px); box-shadow: 0 4px 14px -6px rgba(0,0,0,.5); }
-.lc-sidebar-field:hover::before{ opacity:1; }
-.lc-sidebar-label{ font-size:8.5px; font-weight:700; text-transform:uppercase; letter-spacing:.06em; color:rgba(200, 220, 214, 0.65); margin-bottom:2px; }
-.lc-sidebar-value-row{ display:flex; align-items:center; gap:5px; }
-.lc-sidebar-value{ flex:1; font-size:12px; font-weight:600; color:#F2F7F5; word-break:break-word; letter-spacing: -0.1px; }
-.lc-sidebar-edit{ flex-shrink:0; width:20px; height:20px; border-radius:6px; border:none; background:transparent; color:rgba(200, 220, 214, 0.7); display:flex; align-items:center; justify-content:center; cursor:pointer; opacity:1; transition: background .15s ease, color .15s ease; }
-.lc-sidebar-edit:hover{ background:rgba(37, 240, 192, 0.18); color:#51F3CD; }
-.lc-sidebar-edit svg{ width:11px; height:11px; stroke:currentColor; }
-.lc-sidebar-input{ flex:1; min-width:0; padding:4px 7px; border:1.5px solid #25F0C0; border-radius:7px; font-size:12px; font-family:var(--lc-font-body); background:rgba(0,0,0,0.45); color:#FFFFFF; }
-.lc-sidebar-input:focus{ outline:none; box-shadow: 0 0 0 3px rgba(37,240,192,0.2); }
-.lc-sidebar-save{ flex-shrink:0; width:22px; height:22px; border-radius:6px; border:none; background:#25F0C0; color:#06221A; display:flex; align-items:center; justify-content:center; cursor:pointer; transition: background .15s ease, transform .12s ease; }
-.lc-sidebar-save:hover{ background: #51F3CD; transform: scale(1.05); }
-.lc-sidebar-save svg{ width:11px; height:11px; stroke:currentColor; }
-.lc-sidebar-save:disabled{ opacity:.5; cursor:not-allowed; }
-.lc-sidebar-error{ font-size:10.5px; color:var(--lc-bad); margin-top:6px; }
-.lc-chat-log{ flex: none; display:flex; flex-direction:column; gap:14px; padding: 4px 2px 4px 0; }
 
-@keyframes lc-rise-in{
-  from { opacity: 0; transform: translateY(8px); }
+/* ---------- Welcome Screen (Figma A2) ---------- */
+.lc-panel.lc-welcome-mode .lc-chat-log {
+  flex: 1;
+  margin-top: 0;
+  justify-content: center;
+  align-items: center;
+  padding: 8px 0 12px;
+}
+.lc-welcome-hero {
+  display: flex; flex-direction: column; align-items: center; text-align: center;
+  padding: 0 6px;
+  animation: lc-rise-in .32s cubic-bezier(.2,.7,.3,1) both;
+}
+.lc-welcome-avatar {
+  width: 64px; height: 64px; border-radius: 50%;
+  border: 2px solid #25F0C0;
+  background: linear-gradient(180deg, #B0E7E3 0%, #00584E 100%);
+  box-shadow: 0 0 22px rgba(37, 240, 191, 0.52);
+  overflow: hidden; margin-bottom: 14px;
+}
+.lc-welcome-eyebrow {
+  font-size: 11px; font-weight: 600; letter-spacing: 0.66px; text-transform: uppercase;
+  color: #25F0C0; line-height: 14px; margin-bottom: 10px;
+}
+.lc-welcome-title {
+  font-family: var(--lc-font-display);
+  font-size: 26px; font-weight: 600; line-height: 32px;
+  color: #FFFFFF; margin: 0 0 10px; letter-spacing: -0.2px;
+}
+.lc-welcome-sub {
+  font-size: 14.5px; font-weight: 400; line-height: 21px;
+  color: #B7C6C2; margin: 0;
+}
+
+.lc-welcome-options { display: flex; flex-direction: column; gap: 9px; width: 100%; }
+.lc-welcome-pill {
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  width: 100%; padding: 11px 16px; border-radius: 999px;
+  background: rgba(4, 16, 12, 0.34);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  color: #FFFFFF; font-family: var(--lc-font-body); font-size: 15px; font-weight: 600; line-height: 21px;
+  cursor: pointer;
+  transition: transform .14s ease, background .15s ease, border-color .15s ease, box-shadow .15s ease;
+}
+.lc-welcome-pill-icon { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.lc-welcome-pill-icon svg { width: 15px; height: 15px; stroke: #25F0C0; }
+.lc-welcome-pill:hover {
+  background: rgba(37, 240, 192, 0.16);
+  border-color: rgba(37, 240, 192, 0.65);
+  transform: translateY(-1px);
+}
+.lc-welcome-pill:active { transform: translateY(0); }
+
+.lc-welcome-pill-primary {
+  background: #25F0C0;
+  border-color: #25F0C0;
+  color: #0A3E31;
+  box-shadow: 0 6px 16px rgba(37, 240, 191, 0.35);
+}
+.lc-welcome-pill-primary .lc-welcome-pill-icon svg { stroke: #0A3E31; }
+.lc-welcome-pill-primary:hover {
+  background: #44FFDF;
+  border-color: #44FFDF;
+  color: #06281F;
+  box-shadow: 0 8px 20px rgba(37, 240, 191, 0.45);
+}
+
+/* ---------- Details Drawer (Figma B5) ---------- */
+.lc-sidebar {
+  width: 300px; flex-shrink: 0;
+  border-left: 1px solid rgba(255, 255, 255, 0.12);
+  padding: 20px 18px 18px;
+  overflow-y: auto; overscroll-behavior: contain;
+  background: #0D2621;
+}
+.lc-sidebar-toggle, .lc-sidebar-close, .lc-sidebar-backdrop { display: none; }
+.lc-sidebar-header {
+  margin-bottom: 16px;
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 10px;
+}
+.lc-sidebar-title { font-size: 18px; font-weight: 600; line-height: 24px; color: #25F0C0; }
+.lc-sidebar-subtitle { font-size: 12px; color: #B7C6C2; margin-top: 2px; line-height: 16px; }
+.lc-sidebar-empty {
+  font-size: 12.5px; color: #B7C6C2; line-height: 1.5; padding: 14px;
+  background: rgba(255, 255, 255, 0.05); border: 1px dashed rgba(255, 255, 255, 0.14); border-radius: 12px;
+}
+.lc-sidebar-field {
+  margin-bottom: 10px; animation: lc-rise-in .22s ease both;
+  padding: 10px 14px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  border-radius: 12px;
+  transition: border-color .16s ease, background .16s ease;
+}
+.lc-sidebar-field:hover { background: rgba(255, 255, 255, 0.08); border-color: rgba(37, 240, 192, 0.32); }
+.lc-sidebar-label { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; color: #8FA39E; margin-bottom: 3px; line-height: 14px; }
+.lc-sidebar-value-row { display: flex; align-items: center; gap: 8px; }
+.lc-sidebar-value { flex: 1; font-size: 14px; font-weight: 600; color: #FFFFFF; word-break: break-word; line-height: 20px; }
+.lc-sidebar-edit {
+  flex-shrink: 0; width: 24px; height: 24px; border-radius: 8px; border: none;
+  background: transparent; color: #B7C6C2;
+  display: flex; align-items: center; justify-content: center; cursor: pointer;
+  transition: background .15s ease, color .15s ease;
+}
+.lc-sidebar-edit:hover { background: rgba(37, 240, 192, 0.16); color: #25F0C0; }
+.lc-sidebar-edit svg { width: 14px; height: 14px; stroke: currentColor; }
+.lc-sidebar-lock {
+  flex-shrink: 0; width: 22px; height: 22px;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: rgba(183, 198, 194, 0.45);
+}
+.lc-sidebar-lock svg { width: 13px; height: 13px; stroke: currentColor; }
+.lc-sidebar-input {
+  flex: 1; min-width: 0; padding: 5px 9px;
+  border: 1.5px solid #25F0C0; border-radius: 8px;
+  font-size: 13.5px; font-family: var(--lc-font-body);
+  background: rgba(4, 16, 12, 0.65); color: #FFFFFF;
+}
+.lc-sidebar-input:focus { outline: none; box-shadow: 0 0 0 3px rgba(37, 240, 192, 0.2); }
+.lc-sidebar-save {
+  flex-shrink: 0; width: 26px; height: 26px; border-radius: 8px; border: none;
+  background: #25F0C0; color: #06221A;
+  display: flex; align-items: center; justify-content: center; cursor: pointer;
+}
+.lc-sidebar-save:hover { background: #44FFDF; }
+.lc-sidebar-save svg { width: 13px; height: 13px; stroke: currentColor; }
+.lc-sidebar-save:disabled { opacity: .5; cursor: not-allowed; }
+.lc-sidebar-error { font-size: 11px; color: var(--lc-bad); margin-top: 6px; }
+
+/* ---------- Chat Messages (Option B: bubbleless bot, dark pill user) ---------- */
+@keyframes lc-rise-in {
+  from { opacity: 0; transform: translateY(7px); }
   to { opacity: 1; transform: translateY(0); }
 }
-.lc-row{ display:flex; gap:9px; align-items:flex-start; animation: lc-rise-in .32s cubic-bezier(.2,.7,.3,1) both; }
-.lc-row.lc-user{ justify-content:flex-end; }
-.lc-avatar{
-  width:28px; height:28px; border-radius:50%;
+.lc-row { display: flex; animation: lc-rise-in .28s cubic-bezier(.2,.7,.3,1) both; }
+.lc-row.lc-user { justify-content: flex-end; }
+.lc-row.lc-bot { flex-direction: row; align-items: flex-start; gap: 10px; }
+
+.lc-avatar {
+  width: 34px; height: 34px; border-radius: 50%;
   background: linear-gradient(180deg, #B0E7E3 0%, #00584E 100%);
-  flex-shrink:0; display:flex; align-items:center; justify-content:center; margin-top:1px;
-  border: 1px solid #CDF8EE; overflow:hidden;
-  box-shadow: 0 0 16px rgba(81, 243, 205, 0.34);
+  flex-shrink: 0; display: flex; align-items: center; justify-content: center;
+  border: 1.5px solid #25F0C0; overflow: hidden;
+  box-shadow: 0 0 12px rgba(37, 240, 192, 0.30);
+  margin-top: 1px;
 }
-.lc-avatar svg{ width:13px; height:13px; stroke:var(--lc-primary); }
-.lc-avatar-img{ width:100%; height:100%; object-fit:cover; pointer-events:none; }
-.lc-bubble{ padding:12px 15px; border-radius:16px; font-size:13.5px; line-height:1.5; max-width: min(86%, 700px); width: fit-content; }
-.lc-row.lc-bot .lc-bubble{
-  background: rgba(0, 0, 0, 0.34);
-  border-radius: 4px 16px 16px 16px;
-  color: #D8E2DF;
-  font-weight: 500;
-  letter-spacing: 0.15px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
+.lc-avatar-img { width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+
+/* Bot reply chatbox matching the v3 dark-glass aesthetic */
+.lc-bubble-wrap { display: flex; flex-direction: column; align-items: flex-start; max-width: calc(100% - 44px); min-width: 0; }
+.lc-row.lc-bot .lc-bubble {
+  padding: 11px 15px;
+  background: rgba(4, 16, 12, 0.44);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 6px 18px 18px 18px;
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
+  color: #FFFFFF; font-size: 15px; font-weight: 500; line-height: 22px;
+  max-width: 100%; width: fit-content;
 }
-.lc-row.lc-bot .lc-bubble strong{ color: #51F3CD; }
-.lc-row.lc-user .lc-bubble{
-  background: rgba(34, 218, 175, 0.20);
+.lc-row.lc-bot .lc-bubble strong { color: #25F0C0; font-weight: 600; }
+
+/* Info hint below current bot question (Figma B2) */
+.lc-hint {
+  display: inline-flex; align-items: flex-start; gap: 6px;
+  font-size: 12.5px; color: #9EB0AC; margin-top: 6px; line-height: 18px;
+}
+.lc-hint svg { width: 14px; height: 14px; stroke: #9EB0AC; flex-shrink: 0; margin-top: 2px; }
+
+/* User message pill (Chat v3/User message) */
+.lc-row.lc-user .lc-bubble {
+  background: var(--lc-user-bubble);
   color: #FFFFFF;
-  font-weight: 500;
-  border: 1px solid rgba(81, 243, 205, 0.38);
-  border-radius: 16px 4px 16px 16px;
+  font-size: 15px; font-weight: 600; line-height: 21px;
+  padding: 10px 16px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 18px 6px 18px 18px;
+  max-width: 84%;
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
 }
-/* Wraps a bot bubble + its hint together as ONE flex item of .lc-row — without this, the bare
-   wrapper div has no width of its own, so .lc-bubble's percentage max-width resolves against an
-   indeterminate size and short messages ("What's your email address?") wrap oddly. Constraining
-   the wrapper itself (a real flex-item, sized against .lc-row's well-defined content box) fixes it;
-   .lc-bubble's own max-width becomes a same-value safety net that's effectively 100% of this. */
-.lc-bubble-wrap{ display:flex; flex-direction:column; align-items:flex-start; max-width: min(86%, 700px); min-width:0; }
-.lc-bubble-wrap .lc-bubble{ max-width:100%; }
-.lc-hint{ font-size:10.5px; color:rgba(210, 228, 222, 0.62); margin-top:5px; padding-left:3px; max-width:90%; line-height:1.4; }
 
-.lc-typing{ display:flex; gap:4px; padding:12px 14px; background: rgba(0, 0, 0, 0.34); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 4px 16px 16px 16px; width:fit-content; }
-.lc-typing span{ width:5px;height:5px;border-radius:50%; background:#51F3CD; animation: lc-bounce 1.2s infinite ease-in-out; }
-.lc-typing span:nth-child(2){ animation-delay:.15s; }
-.lc-typing span:nth-child(3){ animation-delay:.3s; }
-@keyframes lc-bounce{ 0%,60%,100%{ transform:translateY(0); opacity:.4; } 30%{ transform:translateY(-3px); opacity:1; } }
+/* Typing indicator (Figma C2) */
+.lc-typing-wrap { display: flex; align-items: center; gap: 8px; }
+.lc-typing {
+  display: flex; gap: 5px; align-items: center;
+  padding: 10px 14px;
+  background: rgba(4, 16, 12, 0.48);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px; width: fit-content;
+}
+.lc-typing span { width: 6px; height: 6px; border-radius: 50%; background: #25F0C0; animation: lc-bounce 1.2s infinite ease-in-out; }
+.lc-typing span:nth-child(2) { animation-delay: .15s; opacity: .7; }
+.lc-typing span:nth-child(3) { animation-delay: .3s; opacity: .45; }
+@keyframes lc-bounce { 0%,60%,100% { transform: translateY(0); opacity: .4; } 30% { transform: translateY(-3px); opacity: 1; } }
 
-.lc-loading-row{ display:flex; align-items:center; gap:9px; font-size:12.5px; color:#C4DBD3; padding: 2px 0; }
-.lc-spinner{ width:14px;height:14px;border-radius:50%; border:2px solid rgba(255,255,255,0.18); border-top-color:#51F3CD; animation: lc-spin .7s linear infinite; flex-shrink: 0; }
-@keyframes lc-spin{ to{ transform:rotate(360deg); } }
-@media (prefers-reduced-motion: reduce){ .lc-spinner{ animation: lc-spin 1.4s linear infinite; } }
+.lc-loading-row { display: flex; align-items: center; gap: 9px; font-size: 13px; color: #B7C6C2; padding: 2px 0; }
+.lc-spinner { width: 14px; height: 14px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.18); border-top-color: #25F0C0; animation: lc-spin .7s linear infinite; flex-shrink: 0; }
+@keyframes lc-spin { to { transform: rotate(360deg); } }
 
 /* ---------- composer ---------- */
-.lc-composer{ border-top: none; margin-top:auto; padding-top:12px; flex: none; animation: lc-rise-in .28s ease both; }
-.lc-field-label{ font-size:11px; font-weight:600; color:rgba(220, 236, 230, 0.78); margin-bottom:7px; letter-spacing: 0.02em; }
-.lc-input{ width:100%; padding:10px 14px; border:1px solid rgba(255, 255, 255, 0.22); border-radius:14px; font-size:14px; font-family:var(--lc-font-body); background:rgba(0, 0, 0, 0.34); color:#FFFFFF; transition: border-color .15s ease, box-shadow .15s ease; }
-.lc-input::placeholder{ color: rgba(220, 232, 228, 0.48); }
-.lc-input:focus{ outline: none; border-color: #51F3CD; box-shadow: 0 0 0 3px rgba(37, 240, 192, 0.18); }
-.lc-error-text{ font-size:11.5px; color:var(--lc-bad); margin-top:1px; margin-bottom: 8px; display:flex; align-items:center; gap:5px; font-weight: 500; }
+.lc-composer { border-top: none; padding-top: 8px; flex: none; animation: lc-rise-in .26s ease both; }
+.lc-field-label { font-size: 13px; font-weight: 500; color: #B7C6C2; margin-bottom: 8px; }
+.lc-input {
+  width: 100%; padding: 11px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.20); border-radius: 14px;
+  font-size: 15px; font-family: var(--lc-font-body);
+  background: rgba(4, 16, 12, 0.45); color: #FFFFFF;
+  transition: border-color .15s ease, box-shadow .15s ease;
+}
+.lc-input::placeholder { color: #8FA39E; }
+.lc-input:focus { outline: none; border-color: #25F0C0; box-shadow: 0 0 0 2px rgba(37, 240, 192, 0.18); }
+.lc-error-text {
+  display: flex; align-items: flex-start; gap: 6px;
+  font-size: 13px; line-height: 18px; color: #F26B6B;
+  margin: 8px 0 4px; font-weight: 500;
+}
+.lc-error-text svg { width: 15px; height: 15px; stroke: #F26B6B; flex-shrink: 0; margin-top: 1.5px; }
 
-/* ---------- persistent chat input bar (mobile/PAN/number/text steps) ---------- */
-.lc-chatbar{
-  display:flex; align-items:center; gap:8px;
-  background: rgba(0, 0, 0, 0.34);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 255, 255, 0.22); border-radius: 999px;
-  padding: 5px 5px 5px 16px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.22);
+/* Timeout / server error coral banner (Figma C2e) */
+.lc-alert-banner {
+  display: flex; align-items: flex-start; gap: 10px;
+  padding: 12px 14px; border-radius: 14px; margin-bottom: 6px;
+  background: rgba(242, 107, 107, 0.11);
+  border: 1px solid rgba(242, 107, 107, 0.45);
+  color: #F6DFDF; font-size: 13.5px; line-height: 19px; font-weight: 500;
+}
+.lc-alert-banner svg { width: 17px; height: 17px; stroke: #F26B6B; flex-shrink: 0; margin-top: 1px; }
+
+/* Offline / Back online banner (Figma D2 & D3) */
+.lc-network-banner {
+  display: flex; align-items: center; gap: 9px;
+  padding: 10px 14px; border-radius: 14px; margin: 6px 0 2px;
+  font-size: 13px; line-height: 18px; font-weight: 500;
+  animation: lc-rise-in .22s ease both;
+}
+.lc-network-banner svg { width: 16px; height: 16px; flex-shrink: 0; }
+.lc-network-offline {
+  background: rgba(245, 194, 107, 0.11);
+  border: 1px solid rgba(245, 194, 107, 0.45);
+  color: #F5C26B;
+}
+.lc-network-offline svg { stroke: #F5C26B; }
+.lc-network-online {
+  background: rgba(37, 240, 192, 0.12);
+  border: 1px solid rgba(37, 240, 192, 0.42);
+  color: #25F0C0;
+}
+.lc-network-online svg { stroke: #25F0C0; }
+
+/* Quick-pick amount chips (Figma B4 Monthly income) */
+.lc-quick-chips {
+  display: flex; flex-wrap: nowrap; gap: 8px;
+  margin-bottom: 10px; overflow-x: auto; scrollbar-width: none;
+}
+.lc-quick-chips::-webkit-scrollbar { display: none; }
+.lc-quick-chip {
+  flex: 1 0 auto;
+  padding: 9px 12px; border-radius: 999px;
+  background: rgba(4, 16, 12, 0.40);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #FFFFFF; font-family: var(--lc-font-body); font-size: 14px; font-weight: 600;
+  cursor: pointer; white-space: nowrap; text-align: center;
+  transition: border-color .15s ease, background .15s ease, transform .12s ease;
+}
+.lc-quick-chip:hover {
+  border-color: #25F0C0; background: rgba(37, 240, 192, 0.16); color: #25F0C0;
+  transform: translateY(-1px);
+}
+.lc-quick-chip:active { transform: translateY(0); }
+
+/* ---------- v3 Pill Chat Input Bar (Chat v3/Input) ---------- */
+.lc-chatbar {
+  display: flex; align-items: center; gap: 10px;
+  height: 52px;
+  background: rgba(4, 16, 12, 0.55);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+  padding: 6px 6px 6px 18px;
   transition: border-color .18s ease, box-shadow .18s ease;
 }
-.lc-chatbar:focus-within{ border-color: #51F3CD; box-shadow: 0 0 0 2px rgba(81, 243, 205, 0.22); }
-.lc-chatbar-input{ flex:1; min-width:0; border:none; outline:none; background:transparent; font-size:14px; font-family:var(--lc-font-body); color:#FFFFFF; padding: 8px 0; }
-.lc-chatbar-input::placeholder{ color: rgba(220, 232, 228, 0.55); }
-.lc-chatbar-send{ flex-shrink:0; width:36px; height:36px; border-radius:50%; border:none; cursor:pointer; display:flex; align-items:center; justify-content:center; background: #25F0C0; transition: transform .12s ease, background .15s ease; }
-.lc-chatbar-send:hover{ transform: scale(1.06); background: #51F3CD; }
-.lc-chatbar-send:active{ transform: scale(.95); }
-.lc-chatbar-send svg{ width:15px; height:15px; stroke:#06221A; transform: translateX(-1px); }
-.lc-chatbar-sticky{ position: sticky; bottom: -1px; margin-top: 12px; background: transparent; padding-top: 8px; padding-bottom: 2px; }
+.lc-chatbar:focus-within { border-color: #25F0C0; box-shadow: 0 0 0 2px rgba(37, 240, 192, 0.16); }
+.lc-chatbar.lc-chatbar-error,
+.lc-chatbar.lc-chatbar-error:focus-within {
+  border: 1.5px solid #F26B6B;
+  box-shadow: 0 0 0 2px rgba(242, 107, 107, 0.18);
+}
+.lc-chatbar-input {
+  flex: 1; min-width: 0; border: none; outline: none; background: transparent;
+  font-size: 15px; font-family: var(--lc-font-body); color: #FFFFFF; padding: 6px 0;
+}
+.lc-chatbar-input::placeholder { color: #9FB0AC; }
+/* Solid crisp white circular send button (Figma A2 & B3) */
+.lc-chatbar-send {
+  flex-shrink: 0; width: 38px; height: 38px; border-radius: 50%; border: none; cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  background: #FFFFFF;
+  transition: transform .12s ease, background .15s ease;
+}
+.lc-chatbar-send:hover { transform: scale(1.06); background: #25F0C0; }
+.lc-chatbar-send:active { transform: scale(.95); }
+.lc-chatbar-send.lc-chatbar-send-inactive { opacity: 0.42; }
+.lc-chatbar-send.lc-chatbar-send-inactive:hover { transform: none; background: #FFFFFF; }
+.lc-chatbar-send svg { width: 16px; height: 16px; stroke: #07221B; transform: translateX(-1px); }
 
-/* ---------- typeahead search (e.g. employer lookup) ---------- */
-.lc-typeahead-wrap{ position:relative; }
-.lc-typeahead-wrap .lc-chatbar-input{
-  width:100%; background: rgba(0, 0, 0, 0.36); border:1px solid rgba(255, 255, 255, 0.22); border-radius:999px;
-  padding:11px 16px; box-sizing:border-box; transition: border-color .18s ease, box-shadow .18s ease;
-}
-.lc-typeahead-wrap .lc-chatbar-input:focus{ border-color: #51F3CD; box-shadow: 0 0 0 2px rgba(81, 243, 205, 0.22); }
-.lc-typeahead-list{
-  margin-top:8px; display:flex; flex-direction:column; gap:4px; max-height:200px; overflow-y:auto;
-  border:1px solid rgba(255, 255, 255, 0.16); border-radius:14px; background: rgba(5, 26, 22, 0.92); padding:6px;
+.lc-chatbar-disabled { opacity: 0.55; pointer-events: none; justify-content: space-between; }
+.lc-chatbar-locked-text { font-size: 13.5px; color: #9FB0AC; }
+.lc-chatbar-send-muted { background: rgba(255, 255, 255, 0.55); }
+
+/* ---------- Typeahead (Figma B3) ---------- */
+.lc-typeahead-wrap { display: flex; flex-direction: column; }
+.lc-typeahead-list {
+  margin-bottom: 10px;
+  display: flex; flex-direction: column; gap: 2px;
+  max-height: 210px; overflow-y: auto; overscroll-behavior: contain;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 16px;
+  background: rgba(4, 16, 12, 0.68);
+  padding: 6px;
   backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
 }
-.lc-typeahead-item{
-  padding:9px 12px; border-radius:10px; border:none; background:transparent; text-align:left;
-  font-family:var(--lc-font-body); font-size:13px; color:#E8F2EE; cursor:pointer;
+.lc-typeahead-item {
+  display: flex; align-items: center; gap: 10px;
+  padding: 10px 12px; border-radius: 10px; border: none; background: transparent; text-align: left;
+  font-family: var(--lc-font-body); font-size: 14.5px; color: #D8E4E0; cursor: pointer;
   transition: background .12s ease, color .12s ease;
 }
-.lc-typeahead-item:hover{ background: rgba(37, 240, 192, 0.18); color: #51F3CD; }
-.lc-typeahead-other{ border-top:1px solid rgba(255, 255, 255, 0.12); margin-top:2px; padding-top:10px; color: #B7CFC8; font-weight:600; }
-
-.lc-otp-boxes{ display:flex; gap:8px; margin-bottom:6px; }
-.lc-otp-boxes input{ width:40px; height:46px; text-align:center; font-size:18px; font-weight:700; padding:0; background: rgba(0, 0, 0, 0.36); border-radius: 12px; }
-
-/* Day/Month/Year dropdowns */
-.lc-date-row{ display:flex; gap:8px; margin-bottom:4px; }
-.lc-date-select{
-  padding:10px 10px; border:1px solid rgba(255, 255, 255, 0.22); border-radius:12px; font-size:13.5px;
-  font-family:var(--lc-font-body); background:rgba(0, 0, 0, 0.36); color:#FFFFFF;
-  transition: border-color .15s ease, box-shadow .15s ease; cursor:pointer;
+.lc-typeahead-item strong { color: #FFFFFF; font-weight: 700; }
+.lc-typeahead-icon { display: inline-flex; flex-shrink: 0; color: #9FB0AC; }
+.lc-typeahead-icon svg { width: 15px; height: 15px; stroke: currentColor; }
+.lc-typeahead-item-active { background: rgba(37, 240, 192, 0.14); color: #FFFFFF; }
+.lc-typeahead-item:hover { background: rgba(37, 240, 192, 0.22); color: #FFFFFF; }
+.lc-typeahead-other {
+  border-top: 1px solid rgba(255, 255, 255, 0.10);
+  margin-top: 3px; padding-top: 10px; color: #9FB0AC; font-weight: 500;
 }
-.lc-date-select:focus{ outline:none; border-color: #51F3CD; box-shadow: 0 0 0 3px rgba(37, 240, 192, 0.18); }
-.lc-date-select-day{ flex: 0 0 70px; }
-.lc-date-select-month{ flex: 0 0 70px; }
-.lc-date-select-year{ flex: 1 1 auto; }
-.lc-date-error{ font-size:10.5px; color: var(--lc-bad); margin: 2px 0 2px; }
 
-/* Frosted glass pill choice buttons (Figma Frame 2147233502) */
-.lc-btn-row, .lc-choice-row{ display:flex; flex-direction:column; gap:10px; }
-.lc-btn-row.lc-col, .lc-choice-column{ flex-direction:column; }
-.lc-choice-btn{
-  display:flex; align-items:center; justify-content:space-between; gap:10px;
-  width:100%; padding:13px 16px; border-radius:999px;
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  background: rgba(172, 170, 170, 0.34);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  font-family:var(--lc-font-body); font-size:13px; font-weight:600; line-height:1.25;
-  color:#EDEDED; cursor:pointer; text-align:left;
-  transition: border-color .15s ease, background .15s ease, color .15s ease, transform .12s ease;
+/* ---------- OTP Composer (Figma A4) ---------- */
+.lc-otp-boxes { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin-bottom: 10px; }
+.lc-otp-boxes input.lc-otp-digit {
+  width: 100%; height: 54px; text-align: center;
+  font-size: 19px; font-weight: 600; padding: 0;
+  background: rgba(4, 16, 12, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.20);
+  border-radius: 14px; color: #FFFFFF;
 }
-.lc-choice-btn-left{ display:flex; align-items:center; gap:9px; min-width:0; }
-.lc-choice-btn-icon{ display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; }
-.lc-choice-btn-icon svg{ width:16px; height:16px; stroke:#22DAAF; }
-.lc-choice-btn-label{ overflow-wrap:anywhere; }
-.lc-choice-btn-chevron{ display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; opacity:0.9; transition: transform .15s ease; }
-.lc-choice-btn-chevron svg{ width:15px; height:15px; stroke:#EDEDED; }
-.lc-choice-btn:hover{ border-color: rgba(81, 243, 205, 0.65); background: rgba(34, 218, 175, 0.24); color: #FFFFFF; transform: translateY(-1px); }
-.lc-choice-btn:hover .lc-choice-btn-chevron{ transform: translateX(2px); }
-.lc-choice-btn:active{ transform: translateY(0); }
+.lc-otp-boxes input.lc-otp-digit:focus {
+  border: 2px solid #25F0C0;
+  box-shadow: 0 0 0 2px rgba(37, 240, 192, 0.16);
+}
+.lc-otp-boxes.lc-otp-error input.lc-otp-digit,
+.lc-otp-boxes.lc-otp-error input.lc-otp-digit:focus {
+  border: 1.5px solid #F26B6B;
+  box-shadow: 0 0 0 2px rgba(242, 107, 107, 0.16);
+}
+.lc-otp-resend {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 2px 0; margin-bottom: 12px;
+  background: transparent; border: none;
+  font-family: var(--lc-font-body); font-size: 12px; font-weight: 500;
+  color: #25F0C0; cursor: pointer;
+}
+.lc-otp-resend svg { width: 14px; height: 14px; stroke: currentColor; flex-shrink: 0; }
+.lc-otp-resend.lc-otp-resend-waiting { color: var(--lc-amber); cursor: default; }
+.lc-otp-resend:not(.lc-otp-resend-waiting):hover { text-decoration: underline; }
 
-.lc-primary-btn{ width:100%; padding:11px 14px; border-radius:999px; border:none; background: linear-gradient(135deg, #51F3CD, #22DAAF); color:#06221A; font-family:var(--lc-font-body); font-size:13px; font-weight:700; cursor:pointer; margin-top:10px; transition: filter .15s ease, transform .12s ease; }
-.lc-primary-btn:hover{ filter: brightness(1.06); transform: translateY(-1px); }
-.lc-primary-btn:active{ transform: translateY(0); }
-.lc-primary-btn:disabled{ opacity:.4; cursor:not-allowed; transform: none; }
+.lc-text-link-row { display: flex; justify-content: center; margin-top: 6px; }
+.lc-text-link {
+  background: transparent; border: none; padding: 6px 12px;
+  color: #25F0C0; font-family: var(--lc-font-body); font-size: 13.5px; font-weight: 600;
+  cursor: pointer; transition: opacity .15s ease;
+}
+.lc-text-link:hover { opacity: 0.85; text-decoration: underline; }
 
-.lc-ghost-btn{ width:100%; padding:9px 14px; border-radius:999px; border:1px solid rgba(255, 255, 255, 0.22); background:rgba(0, 0, 0, 0.24); color:#D4E6DF; font-family:var(--lc-font-body); font-size:12px; font-weight:600; cursor:pointer; margin-top:8px; transition: border-color .15s ease, color .15s ease, background .15s ease; }
-.lc-ghost-btn:hover{ border-color: #51F3CD; color:#51F3CD; background: rgba(34, 218, 175, 0.12); }
+/* ---------- Date of Birth Dropdowns (Figma B2) ---------- */
+.lc-date-row { display: grid; grid-template-columns: 1fr 1fr 1.25fr; gap: 8px; margin-bottom: 6px; }
+.lc-date-select {
+  height: 48px; padding: 0 30px 0 14px;
+  border: 1px solid rgba(255, 255, 255, 0.20); border-radius: 14px;
+  font-size: 15px; font-weight: 500; font-family: var(--lc-font-body);
+  background-color: rgba(4, 16, 12, 0.45);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%239FB0AC' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 15px 15px;
+  color: #FFFFFF; cursor: pointer;
+  appearance: none; -webkit-appearance: none;
+  transition: border-color .15s ease, box-shadow .15s ease;
+}
+.lc-date-select option { background: #0D2621; color: #FFFFFF; }
+.lc-date-select:focus {
+  outline: none; border-color: #25F0C0;
+  box-shadow: 0 0 0 2px rgba(37, 240, 192, 0.16);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2325F0C0' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+.lc-date-error { font-size: 11.5px; color: var(--lc-bad); margin: 4px 0 2px; }
+
+/* ---------- Loan Product Selection Cards (Figma B1) ---------- */
+.lc-product-list { display: flex; flex-direction: column; gap: 8px; }
+.lc-product-card {
+  display: flex; align-items: center; gap: 12px;
+  width: 100%; padding: 10px 13px; border-radius: 14px;
+  background: rgba(4, 16, 12, 0.36);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  text-align: left; cursor: pointer; font-family: var(--lc-font-body);
+  transition: background .15s ease, border-color .15s ease, transform .12s ease, box-shadow .15s ease;
+}
+.lc-product-icon {
+  width: 36px; height: 36px; border-radius: 10px; flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.08);
+  display: flex; align-items: center; justify-content: center;
+  transition: background .15s ease;
+}
+.lc-product-icon svg { width: 18px; height: 18px; stroke: #E7EEED; transition: stroke .15s ease; }
+.lc-product-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.lc-product-title { font-size: 15px; font-weight: 600; color: #FFFFFF; line-height: 20px; }
+.lc-product-sub { font-size: 12.5px; font-weight: 400; color: #9EB0AC; line-height: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lc-product-chevron { display: inline-flex; flex-shrink: 0; color: #8FA39E; transition: transform .15s ease, color .15s ease; }
+.lc-product-chevron svg { width: 16px; height: 16px; stroke: currentColor; }
+
+.lc-product-card:hover, .lc-product-card:focus-visible {
+  outline: none;
+  background: linear-gradient(90deg, rgba(37, 240, 192, 0.22) 0%, rgba(37, 240, 192, 0.08) 100%);
+  border-color: #25F0C0;
+  box-shadow: 0 4px 16px rgba(37, 240, 192, 0.18);
+  transform: translateY(-1px);
+}
+.lc-product-card:hover .lc-product-icon, .lc-product-card:focus-visible .lc-product-icon { background: #25F0C0; }
+.lc-product-card:hover .lc-product-icon svg, .lc-product-card:focus-visible .lc-product-icon svg { stroke: #061A14; }
+.lc-product-card:hover .lc-product-chevron, .lc-product-card:focus-visible .lc-product-chevron { color: #25F0C0; transform: translateX(2px); }
+.lc-product-card:active { transform: translateY(0); }
+
+/* ---------- Standard Pill Choice Buttons ---------- */
+.lc-btn-row, .lc-choice-row { display: flex; flex-direction: column; gap: 8px; }
+.lc-choice-btn {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  width: 100%; padding: 12px 16px; border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(4, 16, 12, 0.36);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  font-family: var(--lc-font-body); font-size: 14.5px; font-weight: 600; line-height: 20px;
+  color: #FFFFFF; cursor: pointer; text-align: left;
+  transition: border-color .15s ease, background .15s ease, transform .12s ease;
+}
+.lc-choice-btn-left { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.lc-choice-btn-icon { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.lc-choice-btn-icon svg { width: 15px; height: 15px; stroke: #25F0C0; }
+.lc-choice-btn-label { overflow-wrap: anywhere; }
+.lc-choice-btn-chevron { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; color: #B7C6C2; transition: transform .15s ease, color .15s ease; }
+.lc-choice-btn-chevron svg { width: 15px; height: 15px; stroke: currentColor; }
+.lc-choice-btn:hover { border-color: #25F0C0; background: rgba(37, 240, 192, 0.16); transform: translateY(-1px); }
+.lc-choice-btn:hover .lc-choice-btn-chevron { color: #25F0C0; transform: translateX(2px); }
+.lc-choice-btn:active { transform: translateY(0); }
+
+/* ---------- Primary Gradient CTA Button (Figma A4 Verify OTP & B2 Continue) ---------- */
+.lc-primary-btn {
+  width: 100%; height: 48px; padding: 0 18px; border-radius: 36px;
+  border: 1px solid #25F0C0;
+  background: linear-gradient(55deg, rgba(37, 240, 192, 0.58) 3%, rgba(37, 240, 192, 0.20) 96%);
+  color: #E7EEED;
+  font-family: var(--lc-font-body); font-size: 15.5px; font-weight: 600;
+  display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+  cursor: pointer; margin-top: 8px;
+  box-shadow: 0 12px 36px rgba(37, 240, 192, 0.14);
+  transition: filter .15s ease, transform .12s ease, box-shadow .15s ease;
+}
+.lc-primary-btn.lc-cta-choice { margin-top: 0; }
+.lc-cta-icon { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.lc-cta-icon svg { width: 20px; height: 20px; stroke: #E7EEED; }
+.lc-primary-btn:hover { filter: brightness(1.1); transform: translateY(-1px); box-shadow: 0 14px 40px rgba(37, 240, 192, 0.24); }
+.lc-primary-btn:active { transform: translateY(0); }
+.lc-primary-btn:disabled { opacity: .45; cursor: not-allowed; transform: none; }
+
+/* Ghost / Restart pill button (Figma C4, C5, C3e) */
+.lc-ghost-btn {
+  width: 100%; height: 44px; padding: 0 16px; border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(4, 16, 12, 0.34);
+  color: #FFFFFF; font-family: var(--lc-font-body); font-size: 13.5px; font-weight: 600;
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  cursor: pointer; margin-top: 4px;
+  transition: border-color .15s ease, color .15s ease, background .15s ease;
+}
+.lc-ghost-btn svg { width: 15px; height: 15px; stroke: #25F0C0; }
+.lc-ghost-btn:hover { border-color: #25F0C0; background: rgba(37, 240, 192, 0.14); }
 
 /* ================================================================================
-   UNIFIED COMPACT ELIGIBILITY RESULT CARDS (shared across ALL loan products)
+   CHATBOT V3 RESULT & OFFER CARDS (Figma C3, C4, C5, C3e)
    ================================================================================ */
-@keyframes lc-card-in{
-  from { opacity: 0; transform: translateY(8px) scale(.985); }
+@keyframes lc-card-in {
+  from { opacity: 0; transform: translateY(8px) scale(.988); }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
-/* Single-line top bar: status pill on left, Minimize button on right */
-.lc-result-topbar{
-  display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:8px;
-}
+.lc-result-stack { display: flex; flex-direction: column; gap: 11px; }
 
-/* Compact hero summary card (Personal Loan, Home Loan, LAP) */
-.lc-sanction{
-  border-radius:14px; padding:12px 14px;
-  background: rgba(0, 0, 0, 0.36);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  border: 1px solid rgba(81, 243, 205, 0.30);
-  color: #F2F7F5;
-  animation: lc-card-in .35s cubic-bezier(.2,.8,.3,1) both;
-  position: relative; overflow: hidden;
+.lc-result-meta-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
 }
-.lc-sanction::before{
-  content: ''; position: absolute; top: -45%; right: -20%; width: 160px; height: 160px;
-  background: radial-gradient(circle, rgba(37,240,192,.16), transparent 70%);
-  pointer-events: none;
-}
-.lc-sanction-header{ display:flex; align-items:center; justify-content:space-between; gap:10px; position:relative; }
-.lc-sanction-copy{ min-width:0; }
-.lc-sanction .lc-eyebrow{ font-size:9.5px; text-transform:uppercase; letter-spacing:.09em; color: #51F3CD; font-weight: 700; position: relative; }
-.lc-sanction-logo{
-  flex-shrink:0; width:36px; height:36px; border-radius:10px; background:#fff; padding:5px;
-  display:flex; align-items:center; justify-content:center; overflow:hidden;
-  color:#1A2421; font-weight:800; font-size:11px;
-  box-shadow: 0 2px 6px rgba(0,0,0,0.22);
-}
-.lc-sanction-logo img{ width:100%; height:100%; object-fit:contain; }
-.lc-sanction .lc-amount{ font-family:var(--lc-font-display); font-size:21px; font-weight:700; color: #FFFFFF; margin:3px 0 2px; position: relative; letter-spacing: -0.3px; line-height:1.15; }
-.lc-sanction .lc-amount-note{ font-size:11px; color: #B4CEC6; margin:0; position: relative; line-height:1.35; }
+.lc-result-count-note { font-size: 11.5px; color: #9EB0AC; font-weight: 500; }
 
-/* Compact inline metadata chips (replaces tall 2-col table on Home Loan / LAP) */
-.lc-meta-chips{
-  display:flex; flex-wrap:wrap; gap:5px; margin-top:9px; padding-top:9px;
-  border-top: 1px dashed rgba(255, 255, 255, 0.12); position:relative;
-}
-.lc-meta-chip{
-  font-size:10px; font-weight:600; color:#D4E8E1;
-  background: rgba(255, 255, 255, 0.07);
-  border: 1px solid rgba(255, 255, 255, 0.11);
-  border-radius: 999px; padding: 2px 8px; line-height: 1.4;
-}
-
-/* Unified compact offer card (Personal Loan, Home Loan, LAP, Gold Loan) */
-.lc-lender-list{ display:flex; flex-direction:column; gap:8px; margin-top:6px; }
-.lc-offer-card{
-  display:flex; flex-direction:column; gap:8px; width:100%; text-align:left; font:inherit;
-  border-radius:14px; padding:11px 12px;
-  background: rgba(0, 0, 0, 0.34);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+.lc-meta-chips { display: flex; flex-wrap: wrap; gap: 5px; flex: 1; min-width: 0; }
+.lc-meta-chip {
+  font-size: 10.5px; font-weight: 600; color: #D4E8E1;
+  background: rgba(4, 16, 12, 0.42);
   border: 1px solid rgba(255, 255, 255, 0.14);
-  color: #F2F7F5;
+  border-radius: 999px; padding: 2px 8px; line-height: 1.45;
+}
+
+/* Unified ~90px horizontal bank-colored Offer Card (Figma C3) */
+.lc-lender-list { display: flex; flex-direction: column; gap: 12px; padding-top: 10px; }
+
+.lc-offer-card {
+  position: relative;
+  display: flex; align-items: center; gap: 11px;
+  min-height: 88px; width: 100%;
+  padding: 12px 13px; border-radius: 20px;
+  text-align: left; font: inherit; color: #FFFFFF;
+  background:
+    linear-gradient(90deg, rgba(var(--lc-card-rgb, 0, 180, 255), 0.82) 0%, rgba(var(--lc-card-rgb, 0, 180, 255), 0.32) 50%, rgba(var(--lc-card-rgb, 0, 180, 255), 0.12) 100%),
+    var(--lc-card-deep, #00364D);
+  border: 1px solid rgba(var(--lc-card-rgb, 0, 180, 255), 0.48);
   animation: lc-card-in .32s cubic-bezier(.2,.8,.3,1) both;
-  transition: transform .12s ease, border-color .15s ease, box-shadow .15s ease;
+  transition: transform .14s ease, box-shadow .16s ease, filter .14s ease;
 }
-.lc-offer-card-best{
-  border-color: rgba(81, 243, 205, 0.42);
-  box-shadow: 0 4px 18px -10px rgba(37, 240, 192, 0.32);
-}
-.lc-gold-submit-card{ cursor:pointer; }
-.lc-offer-card:hover{ border-color: rgba(81, 243, 205, 0.55); transform: translateY(-1px); }
+.lc-offer-card:hover { transform: translateY(-1px); filter: brightness(1.04); }
 
-.lc-offer-top{ display:flex; align-items:center; justify-content:space-between; gap:8px; }
-.lc-offer-brand{ display:flex; align-items:center; gap:9px; min-width:0; flex:1; }
-.lc-offer-logo{
-  width:32px; height:32px; border-radius:8px; flex-shrink:0; background:#FFFFFF; padding:4px;
-  display:flex; align-items:center; justify-content:center; overflow:hidden;
-  color:#1A2421; font-size:10.5px; font-weight:800;
-  box-shadow: 0 1px 4px rgba(0,0,0,0.2);
+.lc-offer-card-best {
+  background:
+    linear-gradient(90deg, rgba(37, 240, 192, 0.48) 0%, rgba(37, 240, 192, 0.18) 50%, rgba(37, 240, 192, 0.08) 100%),
+    #08352A;
+  border: 2px solid #25F0C0;
+  box-shadow: 0 6px 18px rgba(37, 240, 191, 0.36);
 }
-.lc-offer-logo img{ width:100%; height:100%; object-fit:contain; }
-.lc-offer-name-wrap{ min-width:0; display:flex; flex-direction:column; align-items:flex-start; gap:2px; }
-.lc-offer-name{ font-size:12.5px; font-weight:700; color:#F2F7F5; line-height:1.2; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:100%; }
-.lc-best-tag{ display:inline-flex; align-items:center; font-size:8.5px; font-weight:700; text-transform:uppercase; letter-spacing:.05em; color:#06221A; background:#51F3CD; padding:1.5px 6px; border-radius:999px; line-height:1.3; }
+.lc-gold-submit-card { cursor: pointer; }
 
-.lc-offer-figure{ text-align:right; flex-shrink:0; }
-.lc-offer-amount{ font-family:var(--lc-font-display); font-size:15px; font-weight:700; color:#51F3CD; line-height:1.15; letter-spacing:-0.2px; }
-.lc-offer-rate{ font-size:10px; font-weight:500; color:#B4CEC6; margin-top:1px; }
-
-.lc-offer-stats{
-  display:flex; align-items:center; justify-content:space-between; gap:8px;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  border-radius: 9px; padding: 6px 10px;
+.lc-best-tag {
+  position: absolute; top: -11px; left: 14px;
+  background: #25F0C0; color: #0A3E31;
+  font-size: 9px; font-weight: 700; letter-spacing: 0.54px; line-height: 14px;
+  padding: 2.5px 9px; border-radius: 999px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+  white-space: nowrap;
 }
-.lc-offer-stat{ display:flex; align-items:baseline; gap:5px; }
-.lc-offer-stat-k{ font-size:10px; color:rgba(200, 220, 214, 0.68); font-weight:500; }
-.lc-offer-stat-v{ font-size:11.5px; color:#FFFFFF; font-weight:700; }
 
-.lc-offer-cta{
-  display:block; width:100%; padding:8px 12px; border-radius:999px; border:none;
-  text-align:center; font-family:var(--lc-font-body); font-size:12px; font-weight:700;
-  color:#06221A; background: linear-gradient(135deg, #51F3CD, #22DAAF);
-  cursor:pointer; transition: filter .14s ease, transform .12s ease;
+.lc-offer-logo {
+  width: 44px; height: 44px; border-radius: 50%; flex-shrink: 0;
+  background: #FFFFFF;
+  border: 2px solid rgba(255, 255, 255, 0.65);
+  padding: 6px;
+  display: flex; align-items: center; justify-content: center; overflow: hidden;
+  color: #10201C; font-size: 11px; font-weight: 800;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.28);
 }
-.lc-offer-cta:hover{ filter: brightness(1.06); }
-.lc-offer-cta:disabled{ opacity: .55; cursor: not-allowed; }
-.lc-offer-note{ font-size:10px; color:rgba(205, 224, 218, 0.72); line-height:1.35; margin-top:-2px; }
+.lc-offer-logo img { width: 100%; height: 100%; object-fit: contain; }
 
-.lc-gold-submit-confirmed{
-  display:flex; align-items:center; gap:8px; font-size:12px; color:#EAFBF3; font-weight:500;
-  background: rgba(0, 0, 0, 0.36); border: 1px solid rgba(81, 243, 205, 0.35); border-radius:12px; padding:11px 12px; margin-top:8px;
-  animation: lc-card-in .32s cubic-bezier(.2,.8,.3,1) both;
+.lc-offer-details { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.lc-offer-name {
+  font-size: 16px; font-weight: 600; color: #FFFFFF; line-height: 21px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.lc-gold-submit-confirmed svg{ width:15px; height:15px; stroke:#51F3CD; flex-shrink:0; }
+.lc-offer-meta {
+  font-size: 12px; font-weight: 400; color: rgba(255, 255, 255, 0.76); line-height: 16px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.lc-offer-meta strong { color: #FFFFFF; font-weight: 600; }
+.lc-offer-unselectable-note { font-size: 10.5px; color: #FFE3B3; margin-top: 2px; line-height: 1.3; }
 
-/* Compact thank-you card after selecting an offer */
-.lc-offer-thank-you{
-  display:flex; align-items:center; gap:11px; padding:12px; margin-top:6px; border-radius:14px;
-  background: rgba(0, 0, 0, 0.36); border: 1px solid rgba(81, 243, 205, 0.38);
-  animation: lc-card-in .32s cubic-bezier(.2,.8,.3,1) both;
+.lc-offer-right {
+  display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex-shrink: 0;
 }
-.lc-offer-thank-you-logo{
-  flex-shrink:0; width:38px; height:38px; border-radius:10px; background:#fff; padding:5px;
-  display:flex; align-items:center; justify-content:center; overflow:hidden;
-  box-shadow: 0 2px 6px rgba(0,0,0,0.22);
-  color:#1A2421; font-weight:800; font-size:12px;
+.lc-offer-figure { display: flex; flex-direction: column; align-items: flex-end; text-align: right; }
+.lc-offer-upto { font-size: 11px; font-weight: 400; color: rgba(255, 255, 255, 0.74); line-height: 14px; }
+.lc-offer-amount {
+  font-family: var(--lc-font-display);
+  font-size: 17px; font-weight: 700; color: #FFFFFF; line-height: 21px; white-space: nowrap;
 }
-.lc-offer-thank-you-logo img{ width:100%; height:100%; object-fit:contain; }
-.lc-offer-thank-you-text{ display:flex; flex-direction:column; gap:2px; min-width:0; }
-.lc-offer-thank-you-title{ font-size:12.5px; font-weight:700; color:#F2F7F5; }
-.lc-offer-thank-you-title strong{ color:#51F3CD; }
-.lc-offer-thank-you-sub{ font-size:11px; font-weight:500; color:#B4CEC6; }
+.lc-offer-card-best .lc-offer-amount { color: #25F0C0; }
 
-.lc-disclaimer{ font-size:9.5px; color:rgba(205, 224, 218, 0.72); background:rgba(0, 0, 0, 0.24); border-radius:10px; padding:8px 10px; margin-top:10px; line-height:1.45; border: 1px solid rgba(255, 255, 255, 0.10); width:100%; }
-
-/* ---------- compact skeleton card ---------- */
-.lc-skeleton-card{
-  border-radius:14px; padding:14px;
-  background: rgba(0, 0, 0, 0.34);
-  border: 1px solid rgba(81, 243, 205, 0.26);
-  margin-top:4px; animation: lc-card-in .35s cubic-bezier(.2,.8,.3,1) both;
+.lc-offer-select-pill {
+  display: inline-flex; align-items: center; gap: 3px;
+  padding: 5px 10px 5px 13px; border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.38);
+  background: linear-gradient(180deg, var(--lc-btn-from, #44FFDF), var(--lc-btn-to, #25F0C0));
+  color: #06100D; font-family: var(--lc-font-body); font-size: 13px; font-weight: 600; line-height: 18px;
+  cursor: pointer; white-space: nowrap;
+  box-shadow: 0 4px 10px rgba(var(--lc-card-rgb, 37, 240, 192), 0.44);
+  transition: transform .12s ease, filter .14s ease;
 }
-.lc-skeleton-badge{ width:130px; height:16px; border-radius:99px; margin-bottom:10px; }
-.lc-skeleton-estimating{ display:flex; align-items:center; gap:8px; font-size:12px; font-weight:600; color:#C4DBD3; margin-bottom:10px; }
-.lc-skeleton-dots{ display:flex; gap:4px; }
-.lc-skeleton-dots span{ width:5px;height:5px;border-radius:50%; background:#51F3CD; animation: lc-bounce 1.2s infinite ease-in-out; }
-.lc-skeleton-dots span:nth-child(2){ animation-delay:.15s; }
-.lc-skeleton-dots span:nth-child(3){ animation-delay:.3s; }
-.lc-skeleton-bar{ height:13px; border-radius:7px; }
-.lc-skeleton-bar-amount{ height:24px; width:58%; margin-bottom:12px; border-radius:8px; }
-.lc-skeleton-grid{ display:grid; grid-template-columns:1fr 1fr; gap:8px 10px; padding-top:10px; border-top:1px dashed rgba(255,255,255,0.12); }
-.lc-skeleton-badge, .lc-skeleton-bar{
-  background: linear-gradient(90deg, rgba(255,255,255,0.06) 25%, rgba(81,243,205,0.18) 50%, rgba(255,255,255,0.06) 75%);
+.lc-offer-select-pill svg { width: 13px; height: 13px; stroke: #06100D; stroke-width: 2.3; flex-shrink: 0; }
+.lc-offer-select-pill:hover { filter: brightness(1.06); transform: translateY(-1px); }
+.lc-offer-select-pill:disabled { opacity: .7; cursor: not-allowed; transform: none; }
+.lc-offer-selected-pill { cursor: default; padding: 5px 12px; gap: 5px; }
+.lc-offer-locked-pill {
+  font-size: 11px; font-weight: 600; color: rgba(255,255,255,0.7);
+  background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.16);
+  border-radius: 999px; padding: 4px 10px;
+}
+.lc-offer-footnote { font-size: 11px; color: #A9B6B3; line-height: 1.4; padding: 0 2px; }
+
+/* Selected-offer confirmation banner ("You're all set with <Bank>") */
+.lc-offer-selected-banner {
+  display: flex; align-items: flex-start; gap: 11px;
+  padding: 12px 14px; border-radius: 16px; margin-bottom: 6px;
+  background: rgba(37, 240, 192, 0.12);
+  border: 1px solid rgba(37, 240, 192, 0.36);
+  animation: lc-card-in .3s ease both;
+}
+.lc-offer-selected-banner-icon {
+  width: 26px; height: 26px; border-radius: 50%; flex-shrink: 0;
+  background: #25F0C0; color: #061A14;
+  display: inline-flex; align-items: center; justify-content: center;
+  margin-top: 1px;
+}
+.lc-offer-selected-banner-icon svg { width: 14px; height: 14px; stroke: #061A14; stroke-width: 2.6; }
+.lc-offer-selected-banner-copy { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.lc-offer-selected-banner-title { font-size: 15px; font-weight: 600; color: #FFFFFF; line-height: 21px; }
+.lc-offer-selected-banner-title strong { color: #25F0C0; font-weight: 700; }
+.lc-offer-selected-banner-sub { font-size: 13.5px; font-weight: 400; color: #C2D4CF; line-height: 19px; }
+
+/* "Not sure which to pick? Talk to a loan expert" link (Figma C3) */
+.lc-expert-link {
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  width: 100%; padding: 4px 0 2px;
+  background: transparent; border: none; cursor: pointer;
+  font-family: var(--lc-font-body); font-size: 12px; color: #C2CFCC;
+}
+.lc-expert-link svg { width: 14px; height: 14px; stroke: #25F0C0; flex-shrink: 0; }
+.lc-expert-link strong { color: #25F0C0; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+.lc-expert-link:hover strong { color: #44FFDF; }
+
+/* Status pills (Figma C5 & C3e) */
+.lc-status-pill {
+  display: inline-flex; align-items: center; gap: 6px; width: fit-content;
+  padding: 6px 12px; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  font-size: 12px; font-weight: 500; color: #DCE6E3;
+}
+.lc-status-pill svg { width: 14px; height: 14px; stroke: currentColor; flex-shrink: 0; }
+.lc-status-pill-amber {
+  background: rgba(245, 194, 107, 0.14);
+  border-color: rgba(245, 194, 107, 0.28);
+  color: var(--lc-amber);
+}
+
+/* Not-eligible card (Figma C3e) */
+.lc-not-eligible {
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 16px; border-radius: 18px;
+  background: rgba(4, 16, 12, 0.44);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+.lc-not-eligible-title { font-family: var(--lc-font-display); font-size: 16px; font-weight: 600; color: #FFFFFF; line-height: 22px; }
+.lc-not-eligible-text { font-size: 13px; color: #B7C6C2; line-height: 19px; }
+
+/* RM Contact Card (Figma C4, C5, C3e) */
+.lc-rm-card {
+  display: flex; gap: 12px; align-items: center;
+  padding: 12px 14px;
+  background: rgba(4, 16, 12, 0.42);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 16px;
+  transition: border-color .25s ease, box-shadow .25s ease;
+}
+.lc-rm-card.lc-rm-highlight {
+  border-color: #25F0C0;
+  box-shadow: 0 0 0 2px rgba(37, 240, 192, 0.25);
+}
+.lc-rm-avatar {
+  width: 38px; height: 38px; border-radius: 50%; flex-shrink: 0;
+  background: rgba(37, 240, 192, 0.14);
+  color: #25F0C0;
+  display: flex; align-items: center; justify-content: center;
+  font-family: var(--lc-font-display); font-weight: 600; font-size: 13px;
+}
+.lc-rm-info { flex: 1; min-width: 0; }
+.lc-rm-name { font-size: 13.5px; font-weight: 600; color: #FFFFFF; line-height: 19px; }
+.lc-rm-role { font-weight: 500; color: #DCE6E3; }
+.lc-rm-meta { font-size: 12px; color: #9EB0AC; margin-top: 2px; line-height: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lc-rm-call {
+  width: 36px; height: 36px; border-radius: 50%; flex-shrink: 0;
+  background: #25F0C0; color: #061A14;
+  display: flex; align-items: center; justify-content: center;
+  text-decoration: none;
+  box-shadow: 0 4px 12px rgba(37, 240, 192, 0.35);
+  transition: transform .14s ease, background .14s ease;
+}
+.lc-rm-call:hover { transform: scale(1.06); background: #44FFDF; }
+.lc-rm-call svg { width: 16px; height: 16px; stroke: #061A14; stroke-width: 2.1; }
+
+.lc-helper-info {
+  display: flex; align-items: flex-start; gap: 7px;
+  font-size: 12px; color: #9EB0AC; line-height: 17px; padding: 0 2px;
+}
+.lc-helper-info svg { width: 14px; height: 14px; stroke: #9EB0AC; flex-shrink: 0; margin-top: 1px; }
+
+.lc-gold-submit-confirmed {
+  display: flex; align-items: center; gap: 8px;
+  font-size: 12.5px; color: #EAFBF3; font-weight: 500; line-height: 1.45;
+  background: rgba(4, 16, 12, 0.46); border: 1px solid rgba(37, 240, 192, 0.42);
+  border-radius: 14px; padding: 12px 14px;
+  animation: lc-card-in .3s ease both;
+}
+.lc-gold-submit-confirmed svg { width: 16px; height: 16px; stroke: #25F0C0; flex-shrink: 0; }
+
+.lc-disclaimer {
+  font-size: 11px; color: #8FA39E; line-height: 16px; padding: 0 2px;
+}
+
+/* ---------- Skeleton Offer Cards (Figma C2) ---------- */
+.lc-skeleton-wrap { display: flex; flex-direction: column; gap: 12px; animation: lc-card-in .3s ease both; }
+.lc-skeleton-offer {
+  display: flex; align-items: center; gap: 12px;
+  height: 82px; padding: 14px; border-radius: 20px;
+  background: rgba(4, 16, 12, 0.42);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+.lc-skeleton-circle { width: 44px; height: 44px; border-radius: 50%; flex-shrink: 0; }
+.lc-skeleton-lines { flex: 1; display: flex; flex-direction: column; gap: 9px; }
+.lc-skeleton-bar { height: 11px; border-radius: 6px; }
+.lc-skeleton-pill { width: 62px; height: 28px; border-radius: 999px; flex-shrink: 0; }
+.lc-skeleton-circle, .lc-skeleton-bar, .lc-skeleton-pill {
+  background: linear-gradient(90deg, rgba(255,255,255,0.07) 25%, rgba(37,240,192,0.16) 50%, rgba(255,255,255,0.07) 75%);
   background-size: 200% 100%;
   animation: lc-skeleton-shimmer 1.6s ease-in-out infinite;
 }
-@keyframes lc-skeleton-shimmer{ 0%{ background-position: 200% 0; } 100%{ background-position: -200% 0; } }
-@media (prefers-reduced-motion: reduce){
-  .lc-skeleton-badge, .lc-skeleton-bar{ animation: none; }
-  .lc-skeleton-dots span{ animation: none; opacity: .7; }
+@keyframes lc-skeleton-shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .lc-skeleton-circle, .lc-skeleton-bar, .lc-skeleton-pill { animation: none; }
 }
 
-.lc-rm-card{ display:flex; gap:9px; align-items:center; margin-top:10px; padding:9px 11px; background:rgba(0, 0, 0, 0.30); border:1px solid rgba(255, 255, 255, 0.14); border-radius:12px; }
-.lc-rm-avatar{ width:32px; height:32px; border-radius:50%; background: rgba(34, 218, 175, 0.16); color:#51F3CD; display:flex;align-items:center;justify-content:center; font-family:var(--lc-font-display); font-weight:700; font-size:12px; flex-shrink:0; border: 1px solid rgba(81, 243, 205, 0.35); }
-.lc-rm-name{ font-size:11.5px; font-weight:700; color: #F2F7F5; line-height:1.25; }
-.lc-rm-meta{ font-size:10px; color:#B4CEC6; margin-top:2px; line-height:1.3; }
+/* ---------- Minimize / Collapse Result ---------- */
+.lc-min-bar {
+  display: inline-flex; align-items: center; gap: 4px;
+  margin-left: auto;
+  padding: 4px 10px 4px 8px; border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(4, 16, 12, 0.36); color: #C2CFCC;
+  font-family: var(--lc-font-body); font-size: 11px; font-weight: 600; cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color .15s ease, color .15s ease;
+}
+.lc-min-bar:hover { border-color: #25F0C0; color: #25F0C0; }
+.lc-min-bar svg { width: 12px; height: 12px; stroke: currentColor; }
 
-.lc-badge{ display:inline-flex; align-items:center; gap:5px; font-size:10px; font-weight:700; padding:4px 9px 4px 7px; border-radius:99px; background:rgba(34, 218, 175, 0.16); color:#51F3CD; border: 1px solid rgba(81, 243, 205, 0.32); }
-.lc-badge svg{ width:11px; height:11px; stroke: #51F3CD; }
-.lc-badge-muted{ background: rgba(0, 0, 0, 0.30); color: #C4DBD3; border-color: rgba(255, 255, 255, 0.16); }
-.lc-badge-muted svg{ stroke: #C4DBD3; }
-
-.lc-not-eligible{ padding:11px 13px; border-radius:12px; background: rgba(0, 0, 0, 0.32); border: 1px solid rgba(255, 255, 255, 0.14); margin-bottom:10px; }
-.lc-not-eligible-title{ font-family:var(--lc-font-display); font-size:13.5px; font-weight:700; color: #FFFFFF; margin-bottom:4px; }
-.lc-not-eligible-text{ font-size:11px; color:#B4CEC6; line-height:1.5; }
-
-/* ---------- minimize / collapse the result card ---------- */
-.lc-min-bar{ display:inline-flex; align-items:center; gap:4px; margin: 0; padding: 4px 9px 4px 7px; border-radius: 99px; border:1px solid rgba(255, 255, 255, 0.18); background: rgba(0, 0, 0, 0.28); color: #D4E6DF; font-family: var(--lc-font-body); font-size: 10.5px; font-weight: 600; cursor:pointer; transition: border-color .15s ease, color .15s ease; }
-.lc-min-bar:hover{ border-color: #51F3CD; color: #51F3CD; }
-.lc-min-bar svg{ width:11px; height:11px; stroke: currentColor; }
-.lc-result-pill{ display:flex; align-items:center; gap:8px; width:100%; padding:10px 14px; border-radius:999px; border:1px solid rgba(81, 243, 205, 0.45); background: rgba(34, 218, 175, 0.18); color: #FFFFFF; font-family: var(--lc-font-body); font-size:12.5px; font-weight:600; cursor:pointer; text-align:left; animation: lc-rise-in .25s ease both; }
-.lc-result-pill:hover{ background: #25F0C0; color: #06221A; }
-.lc-result-pill:hover svg{ stroke: #06221A; }
-.lc-result-pill svg{ width:14px; height:14px; stroke: #51F3CD; flex-shrink:0; }
+.lc-result-pill {
+  display: flex; align-items: center; gap: 8px; width: 100%;
+  padding: 11px 16px; border-radius: 999px;
+  border: 1px solid rgba(37, 240, 192, 0.45);
+  background: rgba(37, 240, 192, 0.16); color: #FFFFFF;
+  font-family: var(--lc-font-body); font-size: 13px; font-weight: 600;
+  cursor: pointer; text-align: left; animation: lc-rise-in .25s ease both;
+}
+.lc-result-pill:hover { background: #25F0C0; color: #061A14; }
+.lc-result-pill:hover svg { stroke: #061A14; }
+.lc-result-pill svg { width: 15px; height: 15px; stroke: #25F0C0; flex-shrink: 0; }
 
 /* ================================================================================
-   MOBILE / POPUP CONTAINER BREAKPOINTS
+   CONTAINER & RESPONSIVE BREAKPOINTS
    ================================================================================ */
-
-@container lc-panel (max-width: 900px){
-  .lc-sidebar{
-    display:flex; flex-direction:column;
-    position: fixed; top:0; right:0; bottom:0; z-index: 20;
-    width: min(86vw, 320px);
-    border-left: 1px solid rgba(255, 255, 255, 0.16);
-    box-shadow: var(--lc-shadow-lg);
+@container lc-panel (max-width: 900px) {
+  .lc-sidebar {
+    display: flex; flex-direction: column;
+    position: absolute; top: 0; right: 0; bottom: 0; z-index: 20;
+    width: min(84%, 326px);
+    border-left: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 22px 0 0 22px;
+    box-shadow: -16px 0 48px rgba(0, 0, 0, 0.55);
     transform: translateX(100%);
     transition: transform .25s cubic-bezier(.2,.8,.3,1);
-    padding-top: calc(14px + env(safe-area-inset-top));
-    padding-bottom: calc(12px + env(safe-area-inset-bottom));
+    padding-top: calc(20px + env(safe-area-inset-top));
+    padding-bottom: calc(18px + env(safe-area-inset-bottom));
   }
-  .lc-sidebar.lc-sidebar-open{ transform: translateX(0); }
+  .lc-sidebar.lc-sidebar-open { transform: translateX(0); }
+  .lc-sidebar-toggle { display: inline-flex; }
 
-  /* White circular profile button matching Figma Frame 2147233494 */
-  .lc-sidebar-toggle{
-    display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;
-    width:28px; height:28px; padding:0; margin:0; border-radius:50%; border:none;
-    background:#FFFFFF; color:#1A2421; cursor:pointer;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16);
-    transition: transform .14s ease, background .15s ease, box-shadow .15s ease;
+  .lc-sidebar-close {
+    display: flex; flex-shrink: 0; background: transparent; border: none;
+    cursor: pointer; padding: 4px; border-radius: 50%; color: #DCE6E3;
   }
-  .lc-sidebar-toggle:hover{ background: #ECFFF9; transform: translateY(-1px); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.24); }
-  .lc-sidebar-toggle svg{ width:14px; height:14px; stroke: #1A2421; stroke-width: 2.1; }
+  .lc-sidebar-close:hover { color: #25F0C0; }
+  .lc-sidebar-close svg { width: 18px; height: 18px; stroke: currentColor; }
 
-  .lc-sidebar-close{
-    display:flex; flex-shrink:0; background: rgba(255,255,255,0.10); border:1px solid rgba(255,255,255,0.18);
-    cursor:pointer; padding:6px; border-radius:50%; margin-top: -2px;
-  }
-  .lc-sidebar-close svg{ width:14px; height:14px; stroke: #FFFFFF; }
-
-  .lc-sidebar-backdrop{
-    display:block; position:fixed; inset:0; z-index:15;
-    background: rgba(0,0,0,0); opacity:0; pointer-events:none;
+  .lc-sidebar-backdrop {
+    display: block; position: absolute; inset: 0; z-index: 15;
+    background: rgba(4, 16, 12, 0); opacity: 0; pointer-events: none;
     transition: opacity .25s ease, background-color .25s ease;
   }
-  .lc-sidebar-backdrop.lc-sidebar-open{ background: rgba(0,0,0,.55); opacity:1; pointer-events:auto; }
+  .lc-sidebar-backdrop.lc-sidebar-open { background: rgba(4, 16, 12, 0.62); opacity: 1; pointer-events: auto; }
 }
 
-@container lc-panel (min-width: 901px){
-  .lc-sidebar{ transform:none !important; position:static !important; }
+@container lc-panel (min-width: 901px) {
+  .lc-sidebar { transform: none !important; position: static !important; }
 }
 
-@container lc-panel (max-width: 640px){
-  .lc-masthead{ margin: calc(12px + env(safe-area-inset-top)) 14px 2px; padding: 14px 16px; }
-  .lc-masthead-top{ padding: 0; gap: 0 8px; }
-  .lc-masthead-left{ gap:10px; order:0; }
-  .lc-logo svg{ height:30px; }
-  .lc-masthead h1, .lc-masthead p, .lc-masthead-divider{ display:none; }
-  .lc-masthead-right{ order:1; gap:8px; }
-  .lc-progress-wrap{ order:2; flex:1 0 100%; width:100%; margin-top:14px; }
-
-  .lc-start-over, .lc-sidebar-toggle, .lc-close{
-    width:28px; height:28px; padding:0; margin:0;
-    display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;
-  }
-  .lc-start-over span{ display:none; }
-  .lc-start-over svg, .lc-close svg, .lc-sidebar-toggle svg{ width:14px; height:14px; }
-
-  /* ---------- body ---------- */
-  .lc-body{ padding: 12px 14px 14px; }
-  .lc-chat-log{ gap:12px; }
-  .lc-bubble{ font-size:13.5px; max-width:88%; padding:12px 14px; }
-  .lc-bubble-wrap{ max-width:88%; }
-  .lc-hint{ max-width:92%; }
-  .lc-avatar{ width:27px; height:27px; }
-
-  /* 16px minimum on text inputs to prevent iOS Safari auto-zoom on focus */
-  .lc-input, .lc-chatbar-input, .lc-typeahead-wrap .lc-chatbar-input, .lc-sidebar-input{ font-size:16px; }
-  .lc-chatbar{ padding:4px 4px 4px 14px; }
-  .lc-chatbar-send{ width:36px; height:36px; }
-  .lc-otp-boxes{ gap:6px; }
-  .lc-otp-boxes input{ width: 100%; max-width:44px; height:46px; font-size:18px; }
-
-  .lc-btn-row, .lc-choice-row{ flex-direction:column; gap:10px; }
-  .lc-choice-btn{ padding:13px 15px; font-size:13px; }
-
-  .lc-composer{ padding-bottom: env(safe-area-inset-bottom); }
+@container lc-panel (max-width: 640px) {
+  .lc-masthead { padding: calc(16px + env(safe-area-inset-top)) 18px 8px; }
+  .lc-body { padding: 10px 18px 16px; }
+  /* 16px minimum on text inputs to prevent iOS Safari auto-zoom */
+  .lc-input, .lc-chatbar-input, .lc-sidebar-input { font-size: 16px; }
+  .lc-composer { padding-bottom: env(safe-area-inset-bottom); }
 }
 
-/* The launcher isn't inside .lc-panel (it's a sibling, always positioned relative to the real
- * viewport regardless of any --lc-panel-max-width a host sets), so it correctly stays on a normal
- * viewport @media query rather than the @container ones above — this one genuinely does need to
- * know the real screen size, not the panel's. */
-@media (max-width: 640px){
-  /* ---------- launcher: smaller and closer to the corner so it doesn't crowd thumb reach ---------- */
-  .lc-launcher{ width:58px; height:58px; bottom: var(--lc-launcher-bottom-mobile, 16px); right: var(--lc-launcher-right-mobile, 16px); }
-  /* ---------- panel: force genuinely full-screen on a real phone viewport, overriding the
-     bottom-right popup defaults above (and any data-theme override) — a 400x640 popup box makes no
-     sense on a screen that's barely bigger than that to begin with. Direct property values here
-     (not read through var()) always win over the base rule's var()-driven ones at this same
-     specificity, regardless of what any custom property resolves to. ---------- */
-  .lc-panel{
+@media (max-width: 640px) {
+  .lc-launcher { width: 58px; height: 58px; bottom: var(--lc-launcher-bottom-mobile, 16px); right: var(--lc-launcher-right-mobile, 16px); }
+  .lc-panel {
     top: 0; right: 0; bottom: 0; left: 0;
-    /* width/height back to auto too — with all four insets now non-auto again, auto correctly
-       fills the gap between them (the full-screen case), rather than shrink-to-fit against a fixed
-       400x640 from the popup defaults above. */
     width: auto; height: auto;
     max-width: none; max-height: none;
     border-radius: 0; border: none; box-shadow: none;
   }
 }
 
-/* ---------- themed "Start over" confirm dialog (ported from widget/, 2026-11-20) ---------- */
-.lc-confirm-overlay{ position:absolute; inset:0; z-index:50; display:flex; align-items:center; justify-content:center; background:rgba(0,0,0,.6); backdrop-filter: blur(4px); padding:20px; }
-.lc-confirm-dialog{ width:100%; max-width:320px; background:linear-gradient(180deg, #0B3028 0%, #061D18 100%); border:1px solid rgba(255,255,255,0.18); border-radius:18px; padding:20px; box-shadow:0 20px 50px rgba(0,0,0,.5); }
-.lc-confirm-dialog h3{ font-family:var(--lc-font-display); font-size:15px; font-weight:600; margin:0 0 8px; color:#FFFFFF; }
-.lc-confirm-dialog p{ font-size:12.5px; line-height:1.5; color:#B7CFC8; margin:0 0 16px; }
-.lc-confirm-actions{ display:flex; justify-content:flex-end; gap:8px; }
-.lc-confirm-actions .lc-confirm-cancel{ min-height:36px; padding:7px 14px; border-radius:999px; border:1px solid rgba(255,255,255,0.22); background:transparent; color:#D4E6DF; font-family:var(--lc-font-body); font-size:12px; font-weight:600; cursor:pointer; transition: border-color .15s ease, color .15s ease; }
-.lc-confirm-actions .lc-confirm-cancel:hover{ border-color: #51F3CD; color:#51F3CD; }
-.lc-confirm-actions .lc-confirm-ok{ min-height:36px; padding:7px 16px; margin-top:0; width:auto; }
+/* ---------- Confirm Dialog (Figma D1) ---------- */
+.lc-confirm-overlay {
+  position: absolute; inset: 0; z-index: 50;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(4, 16, 12, 0.64);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  padding: 20px;
+}
+.lc-confirm-dialog {
+  width: 100%; max-width: 332px;
+  background: #0D2621;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 22px; padding: 22px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.58);
+}
+.lc-confirm-dialog h3 {
+  font-family: var(--lc-font-display);
+  font-size: 17px; font-weight: 600; line-height: 23px;
+  margin: 0 0 8px; color: #FFFFFF;
+}
+.lc-confirm-dialog p {
+  font-size: 13px; line-height: 19px; color: #A9B6B3; margin: 0 0 20px;
+}
+.lc-confirm-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.lc-confirm-actions .lc-confirm-cancel {
+  height: 42px; padding: 0 14px; border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(4, 16, 12, 0.35); color: #FFFFFF;
+  font-family: var(--lc-font-body); font-size: 13.5px; font-weight: 600; cursor: pointer;
+  transition: border-color .15s ease, color .15s ease;
+}
+.lc-confirm-actions .lc-confirm-cancel:hover { border-color: #25F0C0; color: #25F0C0; }
+.lc-confirm-actions .lc-confirm-ok {
+  height: 42px; padding: 0 14px; border-radius: 999px; border: none;
+  background: #25F0C0; color: #061A14;
+  font-family: var(--lc-font-body); font-size: 13.5px; font-weight: 600; cursor: pointer;
+  box-shadow: 0 4px 14px rgba(37, 240, 192, 0.32);
+  transition: background .15s ease, transform .12s ease;
+}
+.lc-confirm-actions .lc-confirm-ok:hover { background: #44FFDF; transform: translateY(-1px); }

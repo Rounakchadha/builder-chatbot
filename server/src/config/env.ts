@@ -67,6 +67,21 @@ const EnvSchema = z.object({
   FINFINITY_LEAD_ENDPOINT: z.string().optional().default('/leadflow/create_anacity_lead'),
   FINFINITY_CAMPAIGN_CODE: z.string().optional().default('anacity'),
 
+  // POST /leadflow/creditreport_data — a DIFFERENT endpoint from getcreditreport (which crashes/
+  // demands bureau consent, see bureau.service.ts) — returns the full raw CIBIL/Experian report for
+  // a customer_id. Confirmed working live, 2026-12-02 (Sparsh), first via a borrowed
+  // "BusinessPartnerModel" (RM/staff) JWT — but confirmed the SAME day that a customer's own
+  // ordinary OTP-derived token works identically, so creditReport.service.ts uses THAT (already
+  // sitting in ctx.answers.finfinityAccessToken) as the normal path. This env var only exists as a
+  // fallback for the rare case a conversation reaches the Personal Loan BRE comparison with no
+  // access token of its own — left blank by default, since there's no login call anywhere that
+  // mints this kind of token for us; if ever set, it's a one-off static JWT that expires like any
+  // other (~24h from mint) and needs manual rotation. Either way, creditReport.service.ts silently
+  // no-ops (same "fail into dummy, never break the live customer path" pattern as
+  // FINFINITY_BUREAU_MOCK_OVERRIDE) whenever no usable token exists — never throws into the
+  // comparison-only PL BRE path that consumes it.
+  FINFINITY_BUSINESS_PARTNER_TOKEN: z.string().optional().default(''),
+
   // Prod-only "no OTP needed" client-level token — see clientToken.service.ts's own doc comment.
   // Blank by default (UAT-safe no-op); confirmed live 2026-11-12 which of the two credential pairs
   // Bitsflow gave actually works on prod. PAN lookup (getpandetail) also authenticates via this

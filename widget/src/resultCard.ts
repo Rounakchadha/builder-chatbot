@@ -69,6 +69,12 @@ const LENDER_LOGOS: Record<string, string> = {
   'Federal Bank': 'federal-bank.png',
   'HSBC': 'hsbc.png',
   'Jio Credit Limited': 'jio-credit.png',
+  // LAP's real getcustomeroffers chain spells this one differently (confirmed live 2026-12-04) —
+  // same lender, same logo.
+  'Jio Finance': 'jio-credit.png',
+  // Sourced directly from the company's own Wikipedia infobox image (same precedent as the other
+  // logos above), 2026-12-04.
+  'Mahindra Finance': 'mahindra-finance.png',
   'RBL Bank': 'rbl-bank.png',
   'IDFC First Bank': 'idfc-first-bank.png',
   'IDFC Bank': 'idfc-first-bank.png',
@@ -195,10 +201,36 @@ function goldSubmitCardHtml(best: LenderOffer, apiBase: string, isEstimate?: boo
 // — see businessLoan.ts/loanAgainstShares.ts's own doc comments), so the generic disclaimer about
 // those exact things being "tentative" was just misleading here, not cautious (2026-10-21 — removed
 // for both; first removed for Business Loan alone, then LAS on the same reasoning).
-function renderLasResultCard(result: EligibilityResultPayload): string {
+/** Read-only — no "Select this offer" button like personalLoanLenderCardHtml's lender cards have,
+ * since there's no real select-offer backend action behind these for LAS (these only ever exist
+ * for the sandbox test identity's placeholder offers — see loanAgainstShares.ts's
+ * placeholderLasOffers). */
+function lasLenderCardHtml(o: LenderOffer, apiBase: string): string {
+  return `
+    <details class="la-lender" data-las-lender-card="${o.name}">
+      <summary>
+        <span class="la-bank-icon" aria-hidden="true">${logoHtml(o.name, apiBase)}</span>
+        <span><strong>${o.name}</strong><small>${o.rate}% p.a. · ${o.tenureYears} yr tenure</small></span>
+        <span><strong>${formatAmount(o.amountLakh)}</strong><small>EMI ₹${o.emi.toLocaleString('en-IN')}/mo</small></span>
+      </summary>
+      <div class="la-lender-body">
+        <div class="la-eyebrow">${o.name} — Full breakdown</div>
+        <div class="la-amount">${formatAmount(o.amountLakh, 'full')}</div>
+        <p class="la-small">at ${o.rate}% p.a. over ${o.tenureYears} years</p>
+        <div class="la-result-grid">
+          <div><small>Monthly EMI</small><strong>₹${o.emi.toLocaleString('en-IN')}</strong></div>
+          <div><small>Tenure</small><strong>${o.tenureYears} years</strong></div>
+        </div>
+      </div>
+    </details>`;
+}
+
+function renderLasResultCard(result: EligibilityResultPayload, apiBase: string): string {
+  const offers = result.offers ?? [];
   return `
     <div id="lc-result-expanded">
       <div class="lc-badge">${ICON.check} Application received</div>
+      ${offers.length ? `<div class="la-lender-list">${offers.map((o) => lasLenderCardHtml(o, apiBase)).join('')}</div>` : ''}
       ${rmCardHtml(result.rm, result.leadId)}
       <div id="lc-pan-offer"></div>
       <button class="lc-ghost-btn" id="lc-btn-restart">Start a new check</button>
@@ -398,11 +430,11 @@ export function renderResultCard(result: EligibilityResultPayload, apiBase: stri
 
   if (result.product === 'Gold Loan') return renderGoldResultCard(result, apiBase);
   if (result.product === 'Personal Loan') return renderPersonalLoanResultCard(result, apiBase);
-  if (result.product === 'Loan Against Securities') return renderLasResultCard(result);
+  if (result.product === 'Loan Against Securities') return renderLasResultCard(result, apiBase);
   // Business Loan never computes eligibility/offers (2026-10-16 direct instruction: "we never
   // calculate eligibility, just capture lead") — same lead-only card as LAS, except when the entity
   // gate below stopped the flow before a lead ever existed.
-  if (result.product === 'Business Loan' && !result.entityNotSupported) return renderLasResultCard(result);
+  if (result.product === 'Business Loan' && !result.entityNotSupported) return renderLasResultCard(result, apiBase);
 
   // Home Loan/LAP only, non-individual PAN — no income/property questions were even asked (see
   // flows/homeLoan.ts's isIndividualPan), so there's no real lead/RM behind this either; a plain

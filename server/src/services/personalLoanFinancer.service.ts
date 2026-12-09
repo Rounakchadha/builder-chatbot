@@ -1,6 +1,7 @@
 import type { LenderOffer } from '@builder-chatbot/shared';
 import { env } from '../config/env';
 import { finfinityClient } from './finfinityClient';
+import { journeyWorkflowService } from './journeyWorkflow.service';
 
 /**
  * Finfinity's own real Personal Loan BRE chain — confirmed live end-to-end against lead 76071
@@ -144,6 +145,11 @@ class RealPersonalLoanFinancerService implements PersonalLoanFinancerService {
     const data = results[0]?.data?.[0];
     if (!data) return { offers: [], rawByLender: {}, fullResults: [] };
 
+    // 2026-12-07: per CIS's documented sequence, financerwiseeligibility is followed by a 2-hit
+    // journeyWorkflow loop until Bitsflow's current_page reaches /PLLoanDetail — see
+    // journeyWorkflow.service.ts.
+    await journeyWorkflowService.advance(input.leadId, Number(input.leadId), input.token, 2);
+
     const rawByLender: Record<string, PlFinancerLenderEntry> = {};
     for (const l of data.final_lender_list) rawByLender[l.lender_name] = l;
 
@@ -205,6 +211,10 @@ class RealPersonalLoanFinancerService implements PersonalLoanFinancerService {
       },
       { token: input.token },
     );
+
+    // 2026-12-07: single journeyWorkflow hit after pl_financer_offer succeeds (sets Bitsflow's
+    // current_page to /PLLoanCalculator) — see journeyWorkflow.service.ts.
+    await journeyWorkflowService.advance(input.leadId, Number(input.leadId), input.token, 1);
   }
 }
 
@@ -218,6 +228,56 @@ class MockPersonalLoanFinancerService implements PersonalLoanFinancerService {
   async confirmOffer(): Promise<void> {}
 }
 
-export const personalLoanFinancerService: PersonalLoanFinancerService = env.PL_REAL_FINANCER_CHAIN_ENABLED
+/** Sandbox placeholder — direct request, 2026-12-03: "all the products should show [placeholder
+ * offers]" for the sandbox test identity (config/sandbox.ts). Unlike MockPersonalLoanFinancerService
+ * above (deliberately empty — nothing real to show until the flag is on for genuine customers),
+ * this DOES fabricate 3 believable lenders, since a sandbox reviewer needs a complete-looking demo,
+ * not an empty-offers screen. Never used for a real customer — only routed here when `leadId` is
+ * one of lead.service.ts's own "MOCK-" ids (see eligibilityService's identical gating). */
+class SandboxPersonalLoanFinancerService implements PersonalLoanFinancerService {
+  async getEligibility(input: PlFinancerEligibilityInput): Promise<PlFinancerEligibilityResult> {
+    const amount = Math.max(input.monthlyIncome * 10, 100_000);
+    const emi = (principal: number, ratePercent: number, tenureMonths: number) => {
+      const r = ratePercent / 100 / 12;
+      return Math.round((principal * r * Math.pow(1 + r, tenureMonths)) / (Math.pow(1 + r, tenureMonths) - 1));
+    };
+    const lenders: Array<{ name: string; factor: number; rate: number }> = [
+      { name: 'ICICI Bank', factor: 1, rate: 10.5 },
+      { name: 'HDFC Bank', factor: 0.9, rate: 11 },
+      { name: 'Axis Bank', factor: 0.8, rate: 11.5 },
+    ];
+    const rawByLender: Record<string, PlFinancerLenderEntry> = {};
+    const offers: LenderOffer[] = lenders.map(({ name, factor, rate }) => {
+      const eligibility_amount = Math.round(amount * factor);
+      const tenureMonths = 36;
+      const raw: PlFinancerLenderEntry = {
+        lender_name: name,
+        min_tenure: 12,
+        max_tenure: 60,
+        min_loan_amount: 50_000,
+        max_loan_amount: eligibility_amount,
+        pf: '2%',
+        rate,
+        emi: emi(eligibility_amount, rate, tenureMonths),
+        eligibility_amount,
+        hasMultipleTenure: 'N',
+      };
+      rawByLender[name] = raw;
+      return { name, amountLakh: Number((eligibility_amount / 100_000).toFixed(2)), emi: raw.emi, rate: String(rate), tenureYears: Math.round(tenureMonths / 12) };
+    });
+    return { offers, rawByLender, fullResults: offers.map((o) => ({ lender: o.name, eligible: true, reasons: [], raw: rawByLender[o.name] })) };
+  }
+  async confirmOffer(): Promise<void> {}
+}
+
+const configuredPersonalLoanFinancerService: PersonalLoanFinancerService = env.PL_REAL_FINANCER_CHAIN_ENABLED
   ? new RealPersonalLoanFinancerService()
   : new MockPersonalLoanFinancerService();
+const sandboxPersonalLoanFinancerService: PersonalLoanFinancerService = new SandboxPersonalLoanFinancerService();
+
+/** Same per-call sandbox routing as eligibility.service.ts — gated by leadId's "MOCK-" prefix,
+ * same reasoning. */
+export const personalLoanFinancerService: PersonalLoanFinancerService = {
+  getEligibility: (input) => (input.leadId.startsWith('MOCK-') ? sandboxPersonalLoanFinancerService : configuredPersonalLoanFinancerService).getEligibility(input),
+  confirmOffer: (input) => (input.leadId.startsWith('MOCK-') ? sandboxPersonalLoanFinancerService : configuredPersonalLoanFinancerService).confirmOffer(input),
+};

@@ -13,6 +13,7 @@ import { ensureLeadOnce, type LeadSyncResult } from '../services/lead.service';
 import { sendLeadCreatedWebhook } from '../services/webhook.service';
 import { maskPan } from '../lib/crypto';
 import { rememberProfile } from '../services/profile.service';
+import { fetchRealBureauDepthFacts } from '../services/creditReport.service';
 import { prisma } from '../lib/prisma';
 import { Prisma } from '@prisma/client';
 import { logger } from '../lib/logger';
@@ -130,7 +131,21 @@ function computeEmi(principalRupees: number, ratePercent: number, tenureMonths: 
   return Math.round((principalRupees * r * Math.pow(1 + r, tenureMonths)) / (Math.pow(1 + r, tenureMonths) - 1));
 }
 
-function buildPrecheckFacts(ctx: StepContext): PlEligibilityFacts {
+/** Real bureau-depth facts (via creditreport_data — see creditReport.service.ts) when a report is
+ * actually available, falling back to DUMMY_BUREAU_DEPTH_FACTS otherwise — same "never block or
+ * change the customer-facing path over this" rule as everywhere else this comparison-only BRE
+ * touches. `monthsAtCurrentEmployer` always comes from the dummy regardless (no bureau report has a
+ * concept of employment tenure) — real facts only ever override the OTHER bureau-depth fields.
+ * `cibilScore` is intentionally NOT taken from the real report here — ctx.answers.creditScore (the
+ * actual verified score for THIS conversation) stays authoritative; the report's own score is only
+ * used by fetchRealBureauDepthFacts internally to confirm a report was actually found. */
+async function buildPrecheckFacts(ctx: StepContext): Promise<PlEligibilityFacts> {
+  const remoteCustomerId = Number(ctx.answers.remoteCustomerId) || undefined;
+  const realBureauDepthFacts = remoteCustomerId
+    ? await fetchRealBureauDepthFacts(remoteCustomerId, ctx.answers.finfinityAccessToken as string | undefined, 'CIBIL')
+    : null;
+  const { cibilScore: _unused, ...realFactsWithoutScore } = realBureauDepthFacts ?? {};
+
   return {
     cibilScore: Number(ctx.answers.creditScore) || 0,
     monthlyIncome: Number(ctx.answers.plIncome),
@@ -145,6 +160,7 @@ function buildPrecheckFacts(ctx: StepContext): PlEligibilityFacts {
     // pre-check side, which understates FOIR slightly. Acceptable for now, same "dummy until real
     // CIBIL exists" spirit as the bureau-depth facts below.
     ...DUMMY_BUREAU_DEPTH_FACTS,
+    ...realFactsWithoutScore,
   };
 }
 
@@ -202,7 +218,7 @@ async function computeOwnBreOffers(facts: PlEligibilityFacts): Promise<LenderOff
  */
 async function runOwnBreComparison(ctx: StepContext, leadId: string | undefined, realChainResults: PlLenderComparisonResult[]): Promise<void> {
   try {
-    const facts = buildPrecheckFacts(ctx);
+    const facts = await buildPrecheckFacts(ctx);
     const ownBreResults = await checkAllLendersOwnBre(facts);
     await prisma.plBreComparison.create({
       data: {
@@ -477,7 +493,7 @@ export const personalLoanSteps: StepDefinition[] = [
         }
       }
 
-      const offers = await computeOwnBreOffers(buildPrecheckFacts(ctx));
+      const offers = await computeOwnBreOffers(await buildPrecheckFacts(ctx));
       return { plOffers: offers };
     },
   },

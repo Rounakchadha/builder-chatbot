@@ -48,7 +48,11 @@ export class ProfilePanel {
         <div class="lc-sidebar-label">${escapeHtml(f.label)}</div>
         <div class="lc-sidebar-value-row">
           <span class="lc-sidebar-value">${escapeHtml(f.value)}</span>
-          ${f.editable ? `<button class="lc-sidebar-edit" aria-label="Edit ${escapeHtml(f.label)}" type="button">${ICON.edit}</button>` : ''}
+          ${
+            f.editable
+              ? `<button class="lc-sidebar-edit" aria-label="Edit ${escapeHtml(f.label)}" type="button">${ICON.edit}</button>`
+              : `<span class="lc-sidebar-lock" title="Verified" aria-label="Verified">${ICON.lock}</span>`
+          }
         </div>
       `;
       if (f.editable) {
