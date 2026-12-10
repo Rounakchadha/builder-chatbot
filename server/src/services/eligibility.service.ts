@@ -143,6 +143,25 @@ class RealEligibilityService implements EligibilityService {
       throw new Error('RealEligibilityService.evaluate() needs input.leadId — getcustomeroffers requires an already-created lead. See computeResultPayload in flows/homeLoan.ts.');
     }
 
+    // Fixed 2026-11-02 (user report: self-employed Home Loan applicants were showing no
+    // eligibility at all) — this was hardcoded blank for EVERY applicant, salaried or not. Home
+    // Loan only ever reaches this point for an individual PAN (entity PANs are rejected earlier
+    // — see isIndividualPan/entityNotSupported in homeLoan.ts), so a non-salaried applicant here
+    // is, by definition, running their business as a sole proprietorship under their own PAN,
+    // not a registered company — same "individual PAN -> Proprietorship" rule businessLoan.ts
+    // already uses (blPanEntityClassify). Left blank for Salaried, where no company exists at
+    // all and the field presumably doesn't apply.
+    //
+    // 2026-12-10, real lead 79094 (self-employed-business applicant): getcustomeroffers crashed
+    // with `EXEC_ERR: "cannot unpack non-iterable NoneType object"`. First suspected company_type
+    // (a same-day salaried lead with company_type:"" succeeded fine, 21 real lenders) — but a live
+    // retest against the SAME lead/token proved that theory wrong: "Proprietorship", "Private
+    // Limited", "Pvt Ltd", and "" ALL crash identically. The real differentiator is the customer's
+    // own applicant_type/segment on file at Bitsflow — their own `searchcustomer` response for this
+    // customer showed `"customer_segment":"self_employed_business"`, and the crash tracks that, not
+    // anything in this request body. No payload-side workaround exists — this needs Bitsflow to fix
+    // their own hygiene check for self-employed/business HL applicants. Flagged to CIS with lead
+    // 79094 as the repro; not something we can patch from here.
     const results = await finfinityClient.post<GetCustomerOffersHlResponse[]>(
       '/leadflow/getcustomeroffers',
       {
@@ -160,14 +179,6 @@ class RealEligibilityService implements EligibilityService {
         campaign_code: env.FINFINITY_CAMPAIGN_CODE,
         filter: {},
         collateral_type: '',
-        // Fixed 2026-11-02 (user report: self-employed Home Loan applicants were showing no
-        // eligibility at all) — this was hardcoded blank for EVERY applicant, salaried or not. Home
-        // Loan only ever reaches this point for an individual PAN (entity PANs are rejected earlier
-        // — see isIndividualPan/entityNotSupported in homeLoan.ts), so a non-salaried applicant here
-        // is, by definition, running their business as a sole proprietorship under their own PAN,
-        // not a registered company — same "individual PAN -> Proprietorship" rule businessLoan.ts
-        // already uses (blPanEntityClassify). Left blank for Salaried, where no company exists at
-        // all and the field presumably doesn't apply.
         company_type: input.segment === 'Salaried' ? '' : 'Proprietorship',
       },
       { token: input.token },
