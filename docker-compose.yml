@@ -80,7 +80,11 @@ services:
       # longer erases everything that happened before it.
       LOG_DIR: /app/server/logs
     ports:
-      - '8091:8080'
+      # Overridable per-environment via SERVER_PORT_MAPPING in the top-level .env (gitignored, so a
+      # plain rsync deploy never touches it — unlike this file, which deploys DO overwrite back to
+      # this committed default). Prod sets SERVER_PORT_MAPPING=127.0.0.1:8094:8080 in its own .env,
+      # since 8091 collides with another project (finboard-nginx) on that shared box.
+      - '${SERVER_PORT_MAPPING:-8091:8080}'
     volumes:
       - serverlogs:/app/server/logs
     depends_on:
