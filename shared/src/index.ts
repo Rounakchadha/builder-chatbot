@@ -298,4 +298,11 @@ export interface EligibilityResultPayload {
    * `leadId`/`rm` are still populated as normal; the widget shows a distinct "we've got your
    * details, an RM will follow up" card instead of either the lender list or the not-eligible card. */
   offersPendingReview?: boolean;
+  /** Home Loan/LAP only, server-side use — the exact raw lender object getcustomeroffers returned
+   * for each offer (keyed by lender name), so select-offer can forward it unmodified as
+   * `fin_elig_response` on setcorpamtten (Bitsflow/CIS's own documented "Step 11 fix" — FRM throws
+   * "Error in Fetching" without it). Not meant to be rendered by the widget, which should ignore it;
+   * kept on this payload rather than a separate field so it survives session persistence the same
+   * way `offers` already does, with no new plumbing. */
+  offersRawByLender?: Record<string, Record<string, unknown>>;
 }

@@ -62,8 +62,39 @@ export interface LeadService {
   updateLead(leadId: string, financials: LeadFinancials, token?: string): Promise<void>;
   /** Records the customer's chosen tenure for whichever offer they picked — POST
    * /leadflow/setbrefinanceroffertenure, confirmed live (2026-10-15) to work identically across
-   * Home Loan, LAP, and Personal Loan leads (same payload shape, no product-specific quirks). */
-  setOfferTenure(leadId: string, tenureMonths: number, token?: string): Promise<void>;
+   * Home Loan, LAP, and Personal Loan leads (same payload shape, no product-specific quirks).
+   * `details` (added 2026-12-14, per CIS's documented "Step 11 fix") carries the real offer's own
+   * hasMultipleTenure/emi when the caller has them — omitted entirely (same payload as before this
+   * fix) when it doesn't, so any path we haven't confirmed raw data for behaves exactly as before. */
+  setOfferTenure(leadId: string, tenureMonths: number, token?: string, details?: OfferTenureDetails): Promise<void>;
+  /** POST /leadflow/setcorpamtten for Home Loan/LAP — added 2026-12-14 per CIS's documented "Step 11
+   * fix" (CIS_Step11_Offer_Selection_Example_Guide.pdf): without this call (with the chosen offer's
+   * full raw JSON in fin_elig_response), FRM throws "Error in Fetching" when opening the lead's
+   * offer-detail page. Personal Loan already has its own equivalent call in
+   * personalLoanFinancer.service.ts's confirmOffer — this is only for HL/LAP, which never called
+   * setcorpamtten at all before this fix. */
+  setOfferDetails(leadId: string, offer: SetOfferDetailsInput, token?: string): Promise<void>;
+}
+
+/** The real offer's own hasMultipleTenure/emi, when the caller has the raw object (HL/LAP's
+ * offersRawByLender, or PL's rawByLender) to read them from. */
+export interface OfferTenureDetails {
+  hasMultipleTenure?: string;
+  emi?: unknown;
+}
+
+export interface SetOfferDetailsInput {
+  reqLoanAmount: number;
+  reqTenure: number;
+  emi: unknown;
+  lenderName: string;
+  roi: unknown;
+  pfAmount: unknown;
+  eligibleLoanAmount: unknown;
+  eligibleTenure: unknown;
+  /** The exact raw offer object from getcustomeroffers, forwarded unmodified — see this interface's
+   * own doc comment above on why this is mandatory per Bitsflow/CIS's own documented fix. */
+  finEligResponse: unknown;
 }
 
 /**
@@ -83,6 +114,10 @@ class MockLeadService implements LeadService {
 
   async setOfferTenure(): Promise<void> {
     logger.info({ event: 'lead_set_offer_tenure_mock' }, 'mock offer-tenure select (no-op — nothing real to sync)');
+  }
+
+  async setOfferDetails(): Promise<void> {
+    logger.info({ event: 'lead_set_offer_details_mock' }, 'mock setcorpamtten (no-op — nothing real to sync)');
   }
 }
 
@@ -246,12 +281,21 @@ class RealLeadService implements LeadService {
     await journeyWorkflowService.advance(leadId, Number(leadId), token, isLap ? 3 : 4);
   }
 
-  async setOfferTenure(leadId: string, tenureMonths: number, token?: string): Promise<void> {
+  async setOfferTenure(leadId: string, tenureMonths: number, token?: string, details?: OfferTenureDetails): Promise<void> {
+    // hasMultipleTenure/emi added 2026-12-14 per CIS's documented "Step 11 fix" (this endpoint's
+    // own example always includes emi, even for the single-EMI case) — only when the caller actually
+    // has the real offer's raw values; omitted entirely otherwise, so any path we haven't confirmed
+    // raw data for sends the exact same payload as before this fix. hasMultipleTenure === 'Y' means
+    // Bitsflow's emi field is itself a slab-wise array/object (per their doc) — JSON.stringify
+    // forwards it as-is rather than assuming a plain number.
+    const hasMultipleTenure = details?.hasMultipleTenure ?? 'N';
+    const emiField = details?.emi === undefined ? undefined : hasMultipleTenure === 'Y' ? JSON.stringify(details.emi) : String(details.emi);
+
     // retryOnTransient defaults to true (safe — this just records a choice, not a creation) — no
     // override needed, unlike the non-idempotent lead-creation calls above.
     await finfinityClient.post(
       '/leadflow/setbrefinanceroffertenure',
-      { leadid: Number(leadId), hasMultipleTenure: 'N', tenure: String(tenureMonths) },
+      { leadid: Number(leadId), hasMultipleTenure, tenure: String(tenureMonths), ...(emiField !== undefined ? { emi: emiField } : {}) },
       { token },
     );
 
@@ -259,6 +303,25 @@ class RealLeadService implements LeadService {
     // calls this (HL/LAP -> /SetCustomerLoanDetail, PL -> /PLAddressSelection) — see
     // journeyWorkflow.service.ts's own doc comment.
     await journeyWorkflowService.advance(leadId, Number(leadId), token, 1);
+  }
+
+  async setOfferDetails(leadId: string, offer: SetOfferDetailsInput, token?: string): Promise<void> {
+    await finfinityClient.post(
+      '/leadflow/setcorpamtten',
+      {
+        leadid: Number(leadId),
+        req_loan_amount: String(offer.reqLoanAmount),
+        req_tenure: String(offer.reqTenure),
+        emi: String(offer.emi),
+        lender_name: offer.lenderName,
+        roi: String(offer.roi),
+        pf_amount: String(offer.pfAmount),
+        eligible_loan_amount: String(offer.eligibleLoanAmount),
+        eligible_tenure: String(offer.eligibleTenure),
+        fin_elig_response: offer.finEligResponse,
+      },
+      { token },
+    );
   }
 
 }
@@ -277,7 +340,8 @@ const sandboxLeadService: LeadService = new MockLeadService();
 export const leadService: LeadService = {
   createLead: (profile) => (isSandboxPan((profile as EnsureLeadInput).rawPan) ? sandboxLeadService : configuredLeadService).createLead(profile),
   updateLead: (leadId, financials, token) => (leadId.startsWith('MOCK-') ? sandboxLeadService : configuredLeadService).updateLead(leadId, financials, token),
-  setOfferTenure: (leadId, tenureMonths, token) => (leadId.startsWith('MOCK-') ? sandboxLeadService : configuredLeadService).setOfferTenure(leadId, tenureMonths, token),
+  setOfferTenure: (leadId, tenureMonths, token, details) => (leadId.startsWith('MOCK-') ? sandboxLeadService : configuredLeadService).setOfferTenure(leadId, tenureMonths, token, details),
+  setOfferDetails: (leadId, offer, token) => (leadId.startsWith('MOCK-') ? sandboxLeadService : configuredLeadService).setOfferDetails(leadId, offer, token),
 };
 
 export interface EnsureLeadInput extends LeadProfile {

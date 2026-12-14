@@ -192,6 +192,11 @@ class RealPersonalLoanFinancerService implements PersonalLoanFinancerService {
         pf_amount: String(lender.pf),
         eligible_loan_amount: String(lender.eligibility_amount),
         eligible_tenure: String(lender.max_tenure),
+        // Bitsflow/CIS's own documented "Step 11 fix" (CIS_Step11_Offer_Selection_Example_
+        // Guide.pdf, 2026-12-14): FRM reads appData.fin_elig_response when opening
+        // /SetCustomerLoanDetail and throws "Error in Fetching" without it — forward the exact raw
+        // offer we got back from financerwiseeligibility, unmodified, same as their own example.
+        fin_elig_response: lender,
       },
       { token: input.token },
     );

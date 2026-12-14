@@ -17,6 +17,7 @@ import { isSandboxPan, isSandboxMobile } from '../config/sandbox';
 import { leadService, ensureLeadOnce, hasRmSummaryEmailAlreadySent, markRmSummaryEmailSent } from '../services/lead.service';
 import { sendLeadCreatedWebhook } from '../services/webhook.service';
 import { personalLoanFinancerService, type PlFinancerLenderEntry } from '../services/personalLoanFinancer.service';
+import type { FinalLenderOffer } from '../services/eligibility.service';
 import { env } from '../config/env';
 import { emailService } from '../services/email.service';
 import { recallIdentity } from '../services/identity.service';
@@ -886,20 +887,54 @@ export async function chatRoutes(app: FastifyInstance) {
     // — writes the customer's chosen lender/amount/tenure onto the lead, then recomputes the final
     // numbers for exactly that selection. Every other product skips straight to setOfferTenure, same
     // as before this chain existed.
+    let plRawLender: PlFinancerLenderEntry | undefined;
     if (payload.product === 'Personal Loan' && env.PL_REAL_FINANCER_CHAIN_ENABLED) {
       const rawByLender = ctx.answers.plFinancerRawByLender as Record<string, PlFinancerLenderEntry> | undefined;
-      const lender = rawByLender?.[body.lenderName];
-      if (!lender) return reply.code(500).send({ ok: false, error: 'missing_financer_lender_data' });
+      plRawLender = rawByLender?.[body.lenderName];
+      if (!plRawLender) return reply.code(500).send({ ok: false, error: 'missing_financer_lender_data' });
       await personalLoanFinancerService.confirmOffer({
         leadId,
-        lender,
+        lender: plRawLender,
         requestedLoanAmount: Number(ctx.answers.plLoanAmount),
         requestedTenureMonths: offer.tenureYears * 12,
         token,
       });
     }
 
-    await leadService.setOfferTenure(leadId, offer.tenureYears * 12, token);
+    // Home Loan/LAP never called setcorpamtten at all before this fix (2026-12-14, per CIS's own
+    // documented "Step 11 fix" — CIS_Step11_Offer_Selection_Example_Guide.pdf) — without it, FRM
+    // throws "Error in Fetching" when opening this lead's offer-detail page. payload.offersRawByLender
+    // is only populated by the real (non-mock) eligibility service — absent for a sandbox/mock
+    // customer, in which case this is skipped (no real FRM record exists to fix up anyway).
+    const hlRawOffer = payload.offersRawByLender?.[body.lenderName] as FinalLenderOffer | undefined;
+    if ((payload.product === 'Home loan' || payload.product === 'Loan Against Property') && hlRawOffer) {
+      await leadService.setOfferDetails(
+        leadId,
+        {
+          reqLoanAmount: Math.round(offer.amountLakh * 100000),
+          reqTenure: offer.tenureYears * 12,
+          emi: hlRawOffer.emi,
+          lenderName: hlRawOffer.lender_name,
+          roi: hlRawOffer.rate,
+          pfAmount: hlRawOffer.pf,
+          eligibleLoanAmount: hlRawOffer.eligibility_amount,
+          eligibleTenure: hlRawOffer.max_tenure,
+          finEligResponse: hlRawOffer,
+        },
+        token,
+      );
+    }
+
+    // hasMultipleTenure/emi forwarded from whichever raw offer object is available (PL's own
+    // financerwiseeligibility entry, or HL/LAP's getcustomeroffers entry) — see lead.service.ts's
+    // setOfferTenure doc comment. Left undefined (same payload as before this fix) for any case with
+    // no raw data (e.g. a sandbox/mock customer).
+    const offerTenureDetails = plRawLender
+      ? { hasMultipleTenure: plRawLender.hasMultipleTenure, emi: plRawLender.emi }
+      : hlRawOffer
+        ? { hasMultipleTenure: hlRawOffer.hasMultipleTenure, emi: hlRawOffer.emi }
+        : undefined;
+    await leadService.setOfferTenure(leadId, offer.tenureYears * 12, token, offerTenureDetails);
     } catch (err) {
       logger.error({ err, event: 'select_offer_failed', conversationId: ctx.conversationId }, 'select-offer failed');
       return reply.code(502).send({ ok: false, error: 'select_offer_failed', message: resolveErrorText(err) });

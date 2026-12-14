@@ -683,6 +683,7 @@ async function computeEligibilityPayload(
     financialEligibilityLakh,
     propertyCappedEligibilityLakh,
     offers: outcome.offers,
+    offersRawByLender: outcome.rawByLender,
     // Real one Finfinity actually assigned wins over anything previously computed or placeholder —
     // previous.rm only ever held a placeholder in the first place if no real one had come back yet.
     rm: realRm ?? previous?.rm ?? pickRm(seedKey),

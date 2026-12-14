@@ -44,6 +44,14 @@ export interface EligibilityResult {
    * while applicant_list showed the real uncapped 69L), so that field can never be used as the
    * "financial eligibility" headline. Undefined for the mock, or if a real response omits it. */
   incomeBasedEligibilityLakh?: number;
+  /** Bitsflow/CIS's own documented "Step 11 fix" (CIS_Step11_Offer_Selection_Example_Guide.pdf,
+   * 2026-12-14): FRM throws "Error in Fetching" when opening a lead's offer-detail page unless
+   * setcorpamtten was called with the chosen offer's full raw JSON in `fin_elig_response` — the
+   * mapped/display LenderOffer shape (offers above) drops fields (pf, hasMultipleTenure,
+   * company_category, ...) that FRM needs. Keyed by lender_name so select-offer can look up the
+   * exact raw object for whichever lender the customer picked, same pattern as
+   * personalLoanFinancer.service.ts's rawByLender. Undefined for the mock (no real offer to forward). */
+  rawByLender?: Record<string, FinalLenderOffer>;
 }
 
 export interface EligibilityService {
@@ -68,7 +76,7 @@ class MockEligibilityService implements EligibilityService {
   }
 }
 
-interface FinalLenderOffer {
+export interface FinalLenderOffer {
   lender_name: string;
   eligibility_amount: number;
   rate: number;
@@ -81,6 +89,17 @@ interface FinalLenderOffer {
   is_selectable?: boolean;
   unselectable_reason?: string;
   existing_lead_id?: number;
+  /** Present in Bitsflow/CIS's own documented example response (CIS_Step11_Offer_Selection_Example_
+   * Guide.pdf, 2026-12-14) but never read until now — needed to forward this offer's own real
+   * pf/hasMultipleTenure onto setcorpamtten/setbrefinanceroffertenure (see routes/chat.ts's
+   * select-offer handler) instead of guessing/hardcoding them. `[key: string]: unknown` below keeps
+   * ANY other field Bitsflow sends (company_category, foir, loan_used, key, coapp_flag, etc.) intact
+   * on the raw object too, so fin_elig_response can forward the whole real offer unmodified. */
+  pf?: string;
+  hasMultipleTenure?: string;
+  min_loan_amount?: number;
+  max_loan_amount?: number;
+  [key: string]: unknown;
 }
 interface RejectedLenderOffer {
   lender_name: string;
@@ -222,6 +241,9 @@ class RealEligibilityService implements EligibilityService {
     if (offers.length === 0) {
       return { eligible: false, emi: 0, tenureYears: 0, loanAmountLakh: '0' };
     }
+
+    const rawByLender: Record<string, FinalLenderOffer> = {};
+    for (const l of data.final_lender_list) rawByLender[l.lender_name] = l;
     // Same figure repeated on every lender in the live example that introduced this field — just
     // take the first one that actually has it, rather than assuming every lender always will.
     const propertyBasedEligLakh = data.final_lender_list.find((l) => l.final_elig_prop_based !== undefined)?.final_elig_prop_based;
@@ -235,6 +257,7 @@ class RealEligibilityService implements EligibilityService {
       offers,
       propertyBasedEligibilityLakh: propertyBasedEligLakh !== undefined ? propertyBasedEligLakh / 100000 : undefined,
       incomeBasedEligibilityLakh: incomeBasedEligAmount !== undefined ? incomeBasedEligAmount / 100000 : undefined,
+      rawByLender,
     };
   }
 }
