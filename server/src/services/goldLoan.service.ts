@@ -1,6 +1,7 @@
 import { env } from '../config/env';
 import { logger } from '../lib/logger';
 import { finfinityClient, FinfinityApiError } from './finfinityClient';
+import { journeyWorkflowService } from './journeyWorkflow.service';
 
 // Real endpoints (partner-provided doc, 2026-10-15) titled "Gold loan Lead API for Mannapuram" but
 // the actual field values/function names are Muthoot-specific (`MUTHOOT GOLD`,
@@ -82,6 +83,11 @@ class RealGoldLeadService implements GoldLeadService {
     try {
       // retryOnTransient: false — non-idempotent (a real submission to Muthoot).
       await finfinityClient.post('/leadflow/muthootleadgeneration', { leadid: Number(leadId) }, { token, retryOnTransient: false });
+      // 2026-12-14: getwebpage is the documented final call in Gold Loan's own sequence, right
+      // after muthootleadgeneration — see journeyWorkflow.service.ts's own doc comment on why this
+      // never redirects the customer on our side. Gold Loan skips journeyWorkflow entirely (its own
+      // backend advances current_page automatically) but still needs this one.
+      await journeyWorkflowService.getWebPage(leadId, Number(leadId), token);
       return { ok: true, leadId, rm };
     } catch (err) {
       if (err instanceof FinfinityApiError && (err.code === '208' || /already exist/i.test(err.message))) {
@@ -95,6 +101,7 @@ class RealGoldLeadService implements GoldLeadService {
       // one endpoint's own confirmed quirk. Without this, every genuinely successful Muthoot
       // submission was reported to the customer as "couldn't submit" and skipped the RM email too.
       if (err instanceof FinfinityApiError && err.code === '200' && /created successfully/i.test(err.message)) {
+        await journeyWorkflowService.getWebPage(leadId, Number(leadId), token);
         return { ok: true, leadId, rm };
       }
       logger.error({ err, event: 'gold_submit_failed', leadId }, 'muthootleadgeneration failed');

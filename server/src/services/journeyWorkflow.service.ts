@@ -21,10 +21,19 @@ export interface JourneyWorkflowService {
    * blocks or fails the customer-facing path it's called from (same "fire and forget, log on
    * failure" discipline as runOwnHlBreComparison/maybeSendRmSummaryEmail elsewhere in this repo). */
   advance(leadId: number, token: string | undefined, hits?: number): Promise<void>;
+  /** POST /leadflow/getwebpage — added 2026-12-14, the final call in each product's documented
+   * sequence (CIS_Finfinity_API_Sequence_PROD_Full.pdf). Per direct instruction: this does NOT
+   * redirect the customer anywhere on our side — it only tells Bitsflow's own backend which page to
+   * take the customer/RM to in their FRM journey, same "just feed their state machine" scope as
+   * `advance` above. Never throws, same fire-and-forget discipline. */
+  getWebPage(leadId: number, token: string | undefined): Promise<void>;
 }
 
 class MockJourneyWorkflowService implements JourneyWorkflowService {
   async advance(): Promise<void> {
+    // No-op — nothing real to sync without a real backend configured.
+  }
+  async getWebPage(): Promise<void> {
     // No-op — nothing real to sync without a real backend configured.
   }
 }
@@ -44,6 +53,15 @@ class RealJourneyWorkflowService implements JourneyWorkflowService {
       }
     }
   }
+
+  async getWebPage(leadId: number, token: string | undefined): Promise<void> {
+    try {
+      const response = await finfinityClient.post('/leadflow/getwebpage', { leadid: leadId }, { token });
+      logger.info({ event: 'journey_get_webpage', leadId, response }, 'getwebpage call succeeded');
+    } catch (err) {
+      logger.error({ err, event: 'journey_get_webpage_failed', leadId }, 'getwebpage call failed — never blocks the customer-facing path');
+    }
+  }
 }
 
 const configuredJourneyWorkflowService: JourneyWorkflowService = env.FINFINITY_API_BASE_URL ? new RealJourneyWorkflowService() : new MockJourneyWorkflowService();
@@ -57,4 +75,6 @@ const sandboxJourneyWorkflowService: JourneyWorkflowService = new MockJourneyWor
 export const journeyWorkflowService = {
   advance: (builderLeadId: string, leadId: number, token: string | undefined, hits?: number) =>
     (builderLeadId.startsWith('MOCK-') ? sandboxJourneyWorkflowService : configuredJourneyWorkflowService).advance(leadId, token, hits),
+  getWebPage: (builderLeadId: string, leadId: number, token: string | undefined) =>
+    (builderLeadId.startsWith('MOCK-') ? sandboxJourneyWorkflowService : configuredJourneyWorkflowService).getWebPage(leadId, token),
 };

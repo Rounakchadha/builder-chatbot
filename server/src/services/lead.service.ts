@@ -224,6 +224,16 @@ class RealLeadService implements LeadService {
       await journeyWorkflowService.advance(String(lead.leadid), lead.leadid, profile.token, 1);
     }
 
+    // 2026-12-14: Loan Against Securities has no updatelead/getcustomeroffers/offer-selection step
+    // at all (per CIS's doc, eligibility is computed on CIS's own side) — lead creation IS this
+    // product's entire real sequence, so getwebpage (the documented final call for every product)
+    // belongs right here for LAS specifically. Every other product calls it at its own later,
+    // actual terminal point instead (see routes/chat.ts's select-offer handler for HL/LAP/PL,
+    // goldLoan.service.ts for GL, businessLoan.service.ts for BL).
+    if (productCode === 'LAS') {
+      await journeyWorkflowService.getWebPage(String(lead.leadid), lead.leadid, profile.token);
+    }
+
     return { builderLeadId: String(lead.leadid), status: 'synced', rm };
   }
 

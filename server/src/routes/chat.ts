@@ -18,6 +18,7 @@ import { leadService, ensureLeadOnce, hasRmSummaryEmailAlreadySent, markRmSummar
 import { sendLeadCreatedWebhook } from '../services/webhook.service';
 import { personalLoanFinancerService, type PlFinancerLenderEntry } from '../services/personalLoanFinancer.service';
 import type { FinalLenderOffer } from '../services/eligibility.service';
+import { journeyWorkflowService } from '../services/journeyWorkflow.service';
 import { env } from '../config/env';
 import { emailService } from '../services/email.service';
 import { recallIdentity } from '../services/identity.service';
@@ -935,6 +936,11 @@ export async function chatRoutes(app: FastifyInstance) {
         ? { hasMultipleTenure: hlRawOffer.hasMultipleTenure, emi: hlRawOffer.emi }
         : undefined;
     await leadService.setOfferTenure(leadId, offer.tenureYears * 12, token, offerTenureDetails);
+
+    // 2026-12-14: getwebpage is the documented final call in HL/LAP/PL's own sequence, right after
+    // offer+tenure selection — see journeyWorkflow.service.ts's own doc comment on why this never
+    // redirects the customer on our side.
+    await journeyWorkflowService.getWebPage(leadId, Number(leadId), token);
     } catch (err) {
       logger.error({ err, event: 'select_offer_failed', conversationId: ctx.conversationId }, 'select-offer failed');
       return reply.code(502).send({ ok: false, error: 'select_offer_failed', message: resolveErrorText(err) });

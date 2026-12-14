@@ -371,6 +371,11 @@ class RealBusinessLoanService implements BusinessLoanService {
     // journeyWorkflow loop (sets current_page to /BLObligationDetail -> /BLLoanDetail ->
     // /BLLoanCalculator -> /BLAddressSelection) — see journeyWorkflow.service.ts.
     await journeyWorkflowService.advance(input.leadId, Number(input.leadId), input.token, 3);
+
+    // 2026-12-14: getwebpage is the documented final call in Business Loan's own sequence, right
+    // after this journeyWorkflow loop — see journeyWorkflow.service.ts's own doc comment on why
+    // this never redirects the customer on our side.
+    await journeyWorkflowService.getWebPage(input.leadId, Number(input.leadId), input.token);
   }
 }
 
